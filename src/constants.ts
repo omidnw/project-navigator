@@ -20,7 +20,7 @@ export function openCodeActionsOrDefault(raw: string | undefined): OpenCodeActio
 export type ProjectScrollMode = "window" | "list" | "full";
 
 export function projectScrollOrDefault(raw: string | undefined): ProjectScrollMode {
-  return raw === "window" || raw === "full" ? raw : "list";
+  return raw === "list" || raw === "full" ? raw : "window";
 }
 
 /** Parses a "shown" setting ("all" or a positive count); fallback applies for invalid values. */

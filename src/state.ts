@@ -54,7 +54,7 @@ export function createStores(ctx: WindowContext) {
     pinnedProjectSection: Store.Value<boolean>("pinned-project-section", false),
     projectStatusStyle: Store.Value<string>("project-status-style", "detailed"),
     projectListShowAll: Store.Value<boolean>("project-list-show-all", false),
-    projectScroll: Store.Value<string>("project-scroll", "list"),
+    projectScroll: Store.Value<string>("project-scroll", "window"),
     updateState: Store.Value<import("./update").UpdateState>("update-state", {}),
   };
 }

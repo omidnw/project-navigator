@@ -39,15 +39,21 @@ const PROJECTS_MIN_HEIGHT = 200;
 
 // The Projects section grows to its natural height like before, then scrolls as a whole (header
 // included) once it reaches the window limit. Host scroll containers have no viewport size prop,
-// so read the parent window height when the `windows` capability is available; when headless or
+// so read the parent window bounds when the `windows` capability is available; when headless or
 // unavailable, the conservative 620 pt fallback keeps the whole section inside ordinary windows.
+// Windows.ParentBounds reports content height in physical pixels plus its DPI scale, so divide
+// by scale to get logical points: on a 2x Retina display raw physical pixels would double maxH
+// and leave an overflowing natural-height section with nothing to scroll (the whole-area bug).
 // The 240 pt allowance covers the taller native sidebar chrome (header + action rows) above the
 // slot in Tabs layouts, where the plugin header starts around y=191.
 function projectsSectionMaxHeight(services: Services): number {
   let height = PROJECTS_FALLBACK_WINDOW_HEIGHT;
   try {
     const bounds = services.windows?.ParentBounds?.();
-    if (bounds && Number.isFinite(bounds.height) && bounds.height > 0) height = bounds.height;
+    if (bounds && Number.isFinite(bounds.height) && bounds.height > 0) {
+      const scale = Number.isFinite(bounds.scale) && bounds.scale > 0 ? bounds.scale : 1;
+      height = bounds.height / scale;
+    }
   } catch {
     height = PROJECTS_FALLBACK_WINDOW_HEIGHT;
   }

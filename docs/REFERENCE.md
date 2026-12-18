@@ -167,10 +167,10 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     - **OpenCode actions** (`opencode-actions`, default **Off**): **Off**, **Inside Projects**
       (under the Projects header, above the list), **Below Projects**, or **Above Projects** for the
       plugin-rendered New session / Home / Search sessions / Automations rows.
-    - **Projects scroll** (`project-scroll`, default **List only**): **List only** (fixed header,
-      360 pt scrollable list), **Whole section** (global window-bound section scroll), or
-      **Full height (no scroll)**. Selecting **Whole section** or **Full height** shows a warning
-      tip that the mode currently cannot scroll the whole area and will be fixed in a future update.
+    - **Projects scroll** (`project-scroll`, default **Whole section**): **Whole section**
+      (global window-bound section scroll, no 360 pt cap), **List only** (fixed header, 360 pt
+      scrollable list), or **Full height (no scroll)**. Full height shows an informational note that
+      it has no scroll and suggests Whole section or List only for tall lists.
   - **Sessions** card:
     - **Sessions per project** (`session-limit`): compact **3 / 6 / 9 / 12 / 15 sessions** presets
       (default 3) and **All sessions** in the select, plus a **Custom** button beside it for any
@@ -203,20 +203,22 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/plugins/project-sidebar`, and restores the
     backup on copy failure. Success stores `installedCommit` and shows a toast; failures show inline
     error text and an error toast. Requires manifest capabilities `network` and `process`.
-- **Projects scrolling modes**: **List only** (`project-scroll = "list"`, default) keeps the header
-  fixed and scrolls the list in a 360 pt box with its own show-all key and `stickBottom`. **Whole
-  section** (`"window"`) makes the Projects section root (header, list, and optional OpenCode
-  actions) grow to its natural height up to `maxH = max(200, windowHeight - 240)` using
-  `Windows.ParentBounds().height`, with a 620 pt window fallback (380 pt max height) when headless or
-  unavailable, then scroll vertically as one container (`scrollY: true`); the 240 pt allowance
-  covers Tabs layouts where native sidebar actions above the slot put the plugin header at y≈191.
-  **Full height** (`"full"`) renders both with no scroll container. Both non-default modes
-  currently display a warning tip under the select: "Currently buggy: this mode cannot scroll the
-  whole area. It will be fixed in a future update." When **Show N more** / Show all projects or
-  sessions is active in the scrollable modes, the scrolling container uses a show-all key plus
-  `stickBottom: true` so the newly mounted section scrolls to the revealed bottom; collapsing Show
-  all returns to the top-anchored key. Requires the `windows` manifest capability for the actual
-  window height when **Whole section** is selected.
+- **Projects scrolling modes**: **Whole section** (`project-scroll = "window"`, default) makes
+  the Projects section root (header, list, and optional OpenCode actions) grow to its natural height
+  up to `maxH = max(200, windowHeight - 240)`, then scroll vertically as one container
+  (`scrollY: true`) with no 360 pt cap. `windowHeight` is `Windows.ParentBounds().height /
+  bounds.scale` because `ParentBounds` reports content size in physical pixels plus the DPI scale
+  (on a 2x Retina display raw physical pixels would double maxH and leave an overflowing section
+  with nothing to scroll), with a 620 pt window fallback (380 pt max height) when headless or
+  unavailable; the 240 pt allowance covers Tabs layouts where native sidebar actions above the slot
+  put the plugin header at y≈191. **List only** (`"list"`) keeps the header fixed and scrolls the
+  list in a 360 pt box with its own show-all key and `stickBottom`. **Full height** (`"full"`)
+  renders both with no scroll container and shows an informational note under the select: "Full
+  height has no scroll; use Whole section or List only when the list exceeds the window." When
+  **Show N more** / Show all projects or sessions is active in the scrollable modes, the scrolling
+  container uses a show-all key plus `stickBottom: true` so the newly mounted section scrolls to
+  the revealed bottom; collapsing Show all returns to the top-anchored key. Requires the `windows`
+  manifest capability for the actual window height when **Whole section** is selected.
 - **Collapse the whole list** by clicking the **Projects** title in the header (`projects-collapsed`
   store). The header carries the app's folder icon beside the title (matching the Projects name);
   while collapsed the sliders button hides (the settings button stays visible), and reopening
@@ -262,15 +264,20 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
 - `bun run typecheck` (`tsc --noEmit`, strict, using `@opencode/plugin/gui-experimental/tsconfig.json`
   for 2.6.4, contract 1.22) passes with no errors; the installed runtime folder matches the
   workspace copy.
-- Headless scroll check on 2.6.4 stable (`new-navigation-busy`, 1400×900, all six projects
-  expanded): the default **List only** mode keeps the header fixed and scrolls the list inside its
-  360 pt box (header y=70, native actions y=588 while project rows scroll). **Whole section** mode
-  was checked in Tabs layout (`sidebar-manual`, plugin header y=191): wheel scrolling over the
-  expanded list moved the header from y=191 to y=31 and lumen from y=220 to y=60 while native
-  actions stayed fixed (New session y=58), confirming the 240 pt allowance keeps the section
-  scrollable inside the window; non-list modes render the warning tip. Showing all sessions
-  remounts the scrollable container as a show-all key with `stickBottom: true`, scrolling to the
-  bottom.
+- Headless scroll check on 2.6.4 stable (`new-navigation-busy`, all six projects expanded):
+  the default **Whole section** mode scrolls the header with the list inside the window-bound
+  container (fallback maxH 380: header y=70 → -155, lumen y=104.88 → -120.13, native actions stay
+  fixed). **List only** keeps the header fixed and scrolls the list inside its 360 pt box (header
+  y=70, native actions y=588 while project rows scroll). **Whole section** in Tabs layout
+  (`sidebar-manual`, plugin header y=191) also scrolls (header y=191 → -34, lumen y=225.88 →
+  0.88) while native actions stay fixed. Showing all sessions remounts the scrollable container as
+  a show-all key with `stickBottom: true`, scrolling to the bottom.
+- Retina/DPI scroll regression control (stable 2.6.4, 1400×600): with `Windows.ParentBounds()`
+  simulated at `{ height: 1200, scale: 2 }` (600 logical pt window), the old code used maxH 960 and
+  left the 605 pt section overflowing with no scroll (root [11,68,226,605], header stayed y=70);
+  dividing by scale gives maxH 360 and wheel scrolls the section (root [11,68,226,360], header
+  y=70 → -175, lumen y=104.88 → -140.13). A 1x/900 pt window gives the same 660 pt maxH as a
+  2x/1800 pt physical bounds.
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
   version `1.0.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
@@ -292,11 +299,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (231 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (236 checks) now also covers command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
   updates, `hostContractAtLeast` parsing, the settings tab bar and tab switching (Projects, Sessions,
   About) with the legacy stacked-card fallback, the OpenCode actions setting/select and rendered
-  inside/below/above/off rows with host-command and active-route checks, the About card with the
+  inside/below/above/off rows with host-command and active-route checks, scroll-mode defaults and
+  DPI-scaled `ParentBounds` max-height checks, the About card with the
   author, LinkedIn, website, and mailto feedback links plus their external-open handler, the
   Updates card (version/repo, mocked GitHub check, codeload archive download, temp archive write,
   installer process, installed-commit store, success/up-to-date/error states), session Show more /
@@ -358,7 +366,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   moved the project to the top, Expand sessions opened the project, header Hide projects collapsed
   the list, Delete opened the confirm dialog, Rename opened the prompt with the current title, and
   Export surfaced the expected "Server local is not connected" error toast in the fixture.
-- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 231/231
+- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 236/236
   checks: security guards (data-only project icons, own-property tile colors, sanitized export filenames, https/mailto external links), menu structure (session, project, header and List options with all submenus),
   PATCH/DELETE/export requests and options, export Save-As name and content, Copy actions,
   pin/mute/hide stores, hidden filtering and until-reply hiding, all-hidden recovery, project

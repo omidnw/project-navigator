@@ -6,6 +6,7 @@ let nextRequestJson = null;
 let nextHttp = async () => ({ ok: false, status: 0, text: "", error: "offline" });
 let nextProcess = async () => ({ ok: true, code: 0, stdout: "", stderr: "" });
 let routeKind = "session";
+let parentBounds = null;
 let menuSpec = null;
 const state = {};
 
@@ -108,6 +109,9 @@ const ctx = {
     };
     if (name === "Commands") return {
       Run: (id) => { calls.commandsRun.push(id); return true; },
+    };
+    if (name === "Windows") return {
+      ParentBounds: () => parentBounds,
     };
     if (name === "Dialog") return {
       Open: (id) => { calls.dialogs.push(id); },
@@ -486,11 +490,14 @@ check("settings dialog tabs return to Projects", state["settings-tab"] === "proj
 }
 const dialogControlNodes = nodesIn(dialogControls());
 const dialogScrollSelect = dialogControlNodes.find((c) => c.kind === "select" && c.props?.key === "project-sidebar-dialog-project-scroll-control");
-check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 6 && dialogControlNodes.filter((c) => c.kind === "switch").length === 4 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "list" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
-dialogScrollSelect.props.onChange({ value: "window" });
+check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 6 && dialogControlNodes.filter((c) => c.kind === "switch").length === 4 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
+dialogScrollSelect.props.onChange({ value: "full" });
+const dialogScrollFullControl = dialogControls()[6];
+check("full-height scroll mode explains it has no scroll", state["project-scroll"] === "full" && walk(dialogScrollFullControl).some((n) => n.kind === "text" && /Full height has no scroll/.test(n.content || "")), { state: state["project-scroll"], control: walk(dialogScrollFullControl).map((n) => n.content || n.props?.value) });
+selectIn(dialogControls()[6]).props.onChange({ value: "window" });
 const dialogScrollWindowControl = dialogControls()[6];
-check("non-list scroll modes show the bug tip", state["project-scroll"] === "window" && walk(dialogScrollWindowControl).some((n) => n.kind === "text" && /cannot scroll the whole area.*fixed in a future update/i.test(n.content || "")), { state: state["project-scroll"], control: walk(dialogScrollWindowControl).map((n) => n.content || n.props?.value) });
-selectIn(dialogControls()[6]).props.onChange({ value: "list" });
+check("whole-section scroll mode shows no bug warning", state["project-scroll"] === "window" && !walk(dialogScrollWindowControl).some((n) => n.kind === "text" && /buggy|cannot scroll/i.test(n.content || "")), { state: state["project-scroll"], control: walk(dialogScrollWindowControl).map((n) => n.content || n.props?.value) });
+delete state["project-scroll"];
 const headerSettingsButton = iconButton(render(), "project-sidebar-settings");
 check("header settings button exists", !!headerSettingsButton && headerSettingsButton.props.icon === "settings-gear" && headerSettingsButton.props.label === "Project sidebar settings", headerSettingsButton && headerSettingsButton.props);
 headerSettingsButton.props.onPress();
@@ -1037,7 +1044,25 @@ tree = render();
 {
   const projectList = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "list");
   const rootSection = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "project-sidebar");
-  check("projects list scrolls by default in list mode", rootSection?.props?.scrollY === undefined && rootSection.props.maxH === undefined && !!projectList && projectList.props.key === "list" && projectList.props.scrollY === true && projectList.props.maxH === 360 && projectList.props.shrink === true && projectList.props.minH === 0 && projectList.props.stickBottom === false, { root: rootSection && rootSection.props, list: projectList && projectList.props });
+  check("projects section scrolls globally by default", !!projectList && rootSection?.props?.scrollY === true && rootSection.props.maxH === 380 && rootSection.props.shrink === true && rootSection.props.minH === 0 && rootSection.props.stickBottom === false && projectList.props.scrollY === undefined && projectList.props.maxH === undefined, { root: rootSection && rootSection.props, list: projectList && projectList.props });
+  parentBounds = { x: 0, y: 0, width: 2800, height: 1800, scale: 2 };
+  const scaledRoot = walk(render()).find((n) => n.kind === "col" && n.props && n.props.key === "project-sidebar");
+  check("projects scroll converts physical ParentBounds by DPI scale", scaledRoot?.props?.scrollY === true && scaledRoot.props.maxH === 660, scaledRoot && scaledRoot.props);
+  parentBounds = { x: 0, y: 0, width: 1400, height: 900, scale: 1 };
+  const scaleOneRoot = walk(render()).find((n) => n.kind === "col" && n.props && n.props.key === "project-sidebar");
+  check("projects scroll handles a 1x window bounds", scaleOneRoot?.props?.maxH === 660, scaleOneRoot && scaleOneRoot.props);
+  parentBounds = null;
+  state["project-scroll"] = "list";
+  const listModeTree = render();
+  const listModeRoot = walk(listModeTree).find((n) => n.kind === "col" && n.props && n.props.key === "project-sidebar");
+  const listModeBox = walk(listModeTree).find((n) => n.kind === "col" && n.props && n.props.key === "list");
+  check("list-only mode keeps the fixed header scroll box", listModeRoot?.props?.scrollY === undefined && listModeRoot?.props?.maxH === undefined && listModeBox?.props?.scrollY === true && listModeBox?.props?.maxH === 360, { root: listModeRoot && listModeRoot.props, list: listModeBox && listModeBox.props });
+  state["project-scroll"] = "full";
+  const fullModeTree = render();
+  const fullModeRoot = walk(fullModeTree).find((n) => n.kind === "col" && n.props && n.props.key === "project-sidebar");
+  const fullModeBox = walk(fullModeTree).find((n) => n.kind === "col" && n.props && n.props.key === "list");
+  check("full-height mode renders without a scroll container", fullModeRoot?.props?.scrollY === undefined && fullModeRoot?.props?.maxH === undefined && fullModeBox?.props?.scrollY === undefined && fullModeBox?.props?.maxH === undefined, { root: fullModeRoot && fullModeRoot.props, list: fullModeBox && fullModeBox.props });
+  delete state["project-scroll"];
   const sequence = projectList
     ? projectList.children
         .map((n) => {
