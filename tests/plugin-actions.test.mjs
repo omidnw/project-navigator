@@ -543,6 +543,11 @@ check("projects limit caps project rows and shows Show more button", projectName
 projectsMore.props.onPress();
 tree = render();
 check("projects Show more reveals remaining projects", state["project-list-show-all"] === true && projectNames(tree).length === 2 && !walk(tree).some((n) => n.kind === "row" && n.props?.key === "projects-more"), projectNames(tree));
+const projectShowAllRoot = walk(tree).find((n) => n.kind === "col" && /^project-sidebar-show-all:/.test(n.props?.key || ""));
+check("projects Show more requests a one-shot scroll-to-reveal", projectShowAllRoot?.props?.scrollY === true && projectShowAllRoot.props.stickBottom === true, projectShowAllRoot && projectShowAllRoot.props);
+tree = render();
+const projectShowAllRerender = walk(tree).find((n) => n.kind === "col" && n.props?.key === projectShowAllRoot?.props?.key);
+check("projects Show more stops sticking on later renders", projectShowAllRerender?.props?.scrollY === true && projectShowAllRerender.props.stickBottom === false, projectShowAllRerender && projectShowAllRerender.props);
 await selectIn(dialogControls()[1]).props.onChange({ value: "6" });
 check("changing project limit resets Show more", state["project-limit"] === "6" && state["project-list-show-all"] === false, { limit: state["project-limit"], showAll: state["project-list-show-all"] });
 state["project-limit"] = "all";
@@ -571,6 +576,13 @@ check("session limit caps rows + Show more button", sessionOrder(tree).length ==
 sessionMore.props.onPress();
 tree = render();
 check("session Show more reveals remaining sessions", (state["show-all-projects"] || []).includes("local::p1") && sessionOrder(tree).length === 2, sessionOrder(tree));
+const sessionShowAllRoot = walk(tree).find((n) => n.kind === "col" && /^project-sidebar-show-all:/.test(n.props?.key || ""));
+check("session Show more requests a one-shot scroll-to-reveal", sessionShowAllRoot?.props?.scrollY === true && sessionShowAllRoot.props.stickBottom === true, sessionShowAllRoot && sessionShowAllRoot.props);
+routedSession = sessions[0];
+tree = render();
+routedSession = null;
+const sessionShowAllRerender = walk(tree).find((n) => n.kind === "col" && n.props?.key === sessionShowAllRoot?.props?.key);
+check("selecting a session after Show more keeps the scroll position (not sticky)", sessionShowAllRerender?.props?.scrollY === true && sessionShowAllRerender.props.stickBottom === false && sessionOrder(tree).length === 2, { root: sessionShowAllRerender && sessionShowAllRerender.props, order: sessionOrder(tree) });
 const sessionLess = walk(tree).find((n) => n.kind === "row" && n.props?.key === "less:local::p1");
 check("session Show less button appears when expanded", !!sessionLess && sessionLess.props.role === "button" && walk(sessionLess).some((n) => n.kind === "text" && n.content === "Show less"), sessionLess && sessionLess.props);
 sessionLess.props.onPress();

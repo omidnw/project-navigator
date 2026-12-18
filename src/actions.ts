@@ -25,6 +25,7 @@ export interface Actions {
   togglePinProject(group: ProjectGroup): void;
   toggleShowAll(group: ProjectGroup): void;
   toggleProjectListShowAll(): void;
+  consumeRevealScroll(): boolean;
   toggleProjectsCollapsed(): void;
   newSessionProject(group: ProjectGroup): void;
   showAllHidden(): void;
@@ -397,12 +398,26 @@ export function createActions(deps: ActionsDeps): Actions {
     stores.pinned.Set(toggleList(stores.pinned.Get(), group.key));
   };
 
+  // One-shot scroll-to-revealed-bottom request set only when Show more / Show all expands. It is
+  // consumed by the next render so later re-renders (session selection, route changes) keep the
+  // user's scroll position instead of re-applying sticky-bottom and jumping the list.
+  let revealScrollPending = false;
+  const consumeRevealScroll = (): boolean => {
+    const pending = revealScrollPending;
+    revealScrollPending = false;
+    return pending;
+  };
+
   const toggleShowAll = (group: ProjectGroup): void => {
-    stores.showAll.Set(toggleList(stores.showAll.Get(), group.key));
+    const next = toggleList(stores.showAll.Get(), group.key);
+    if (next.includes(group.key)) revealScrollPending = true;
+    stores.showAll.Set(next);
   };
 
   const toggleProjectListShowAll = (): void => {
-    stores.projectListShowAll.Set(stores.projectListShowAll.Get() !== true);
+    const next = stores.projectListShowAll.Get() !== true;
+    if (next) revealScrollPending = true;
+    stores.projectListShowAll.Set(next);
   };
 
   const toggleProjectsCollapsed = (): void => {
@@ -556,6 +571,7 @@ export function createActions(deps: ActionsDeps): Actions {
     togglePinProject,
     toggleShowAll,
     toggleProjectListShowAll,
+    consumeRevealScroll,
     toggleProjectsCollapsed,
     newSessionProject,
     showAllHidden,

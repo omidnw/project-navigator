@@ -215,10 +215,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   list in a 360 pt box with its own show-all key and `stickBottom`. **Full height** (`"full"`)
   renders both with no scroll container and shows an informational note under the select: "Full
   height has no scroll; use Whole section or List only when the list exceeds the window." When
-  **Show N more** / Show all projects or sessions is active in the scrollable modes, the scrolling
-  container uses a show-all key plus `stickBottom: true` so the newly mounted section scrolls to
-  the revealed bottom; collapsing Show all returns to the top-anchored key. Requires the `windows`
-  manifest capability for the actual window height when **Whole section** is selected.
+  **Show N more** / Show all projects or sessions expands, the scrolling container switches to a
+  show-all key and requests a one-shot `stickBottom: true` only for that expansion render (consumed
+  by the next render), so later renders such as selecting a session, route changes or timer ticks
+  keep the user's current scroll offset instead of jumping to the bottom. Collapsing Show all
+  returns to the top-anchored key. Requires the `windows` manifest capability for the actual
+  window height when **Whole section** is selected.
 - **Collapse the whole list** by clicking the **Projects** title in the header (`projects-collapsed`
   store). The header carries the app's folder icon beside the title (matching the Projects name);
   while collapsed the sliders button hides (the settings button stays visible), and reopening
@@ -270,8 +272,14 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   fixed). **List only** keeps the header fixed and scrolls the list inside its 360 pt box (header
   y=70, native actions y=588 while project rows scroll). **Whole section** in Tabs layout
   (`sidebar-manual`, plugin header y=191) also scrolls (header y=191 → -34, lumen y=225.88 →
-  0.88) while native actions stay fixed. Showing all sessions remounts the scrollable container as
-  a show-all key with `stickBottom: true`, scrolling to the bottom.
+  0.88) while native actions stay fixed. Showing all sessions switches the scrollable container to
+  a show-all key with one-shot `stickBottom: true` for the reveal render only.
+- Selection scroll regression control (2.6.4 stable and Dev, `new-navigation-busy`, 1400×900, all
+  six projects expanded, lumen **Show 1 more** active): after scrolling to header y=-30 and clicking
+  the second lumen session, the old code re-applied sticky-bottom and jumped the header to y=-184
+  (selected row y=-97); the one-shot fix keeps header y=-30, lumen y=4.88 and selected row
+  y=57 (selected session changes s1 → s3). Clicking a session at the top after **Show 1 more**
+  keeps header y=70 instead of jumping to y=-184.
 - Retina/DPI scroll regression control (stable 2.6.4, 1400×600): with `Windows.ParentBounds()`
   simulated at `{ height: 1200, scale: 2 }` (600 logical pt window), the old code used maxH 960 and
   left the 605 pt section overflowing with no scroll (root [11,68,226,605], header stayed y=70);
@@ -299,12 +307,13 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (236 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (240 checks) now also covers command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
   updates, `hostContractAtLeast` parsing, the settings tab bar and tab switching (Projects, Sessions,
   About) with the legacy stacked-card fallback, the OpenCode actions setting/select and rendered
   inside/below/above/off rows with host-command and active-route checks, scroll-mode defaults and
-  DPI-scaled `ParentBounds` max-height checks, the About card with the
+  DPI-scaled `ParentBounds` max-height checks, one-shot Show-more reveal sticky behavior across
+  rerenders, the About card with the
   author, LinkedIn, website, and mailto feedback links plus their external-open handler, the
   Updates card (version/repo, mocked GitHub check, codeload archive download, temp archive write,
   installer process, installed-commit store, success/up-to-date/error states), session Show more /
@@ -366,7 +375,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   moved the project to the top, Expand sessions opened the project, header Hide projects collapsed
   the list, Delete opened the confirm dialog, Rename opened the prompt with the current title, and
   Export surfaced the expected "Server local is not connected" error toast in the fixture.
-- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 236/236
+- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 240/240
   checks: security guards (data-only project icons, own-property tile colors, sanitized export filenames, https/mailto external links), menu structure (session, project, header and List options with all submenus),
   PATCH/DELETE/export requests and options, export Save-As name and content, Copy actions,
   pin/mute/hide stores, hidden filtering and until-reply hiding, all-hidden recovery, project
@@ -383,8 +392,9 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   project-status-style validation, Projects shown / Sessions per project compact 3 / 6 / 9 / 12 /
   15 presets + All + separate Custom button, custom prompt writes and invalid-number toast
   rejection, custom value shown via select placeholder, project/session limit slicing with working
-  Show N more buttons, session Show less collapse back to the limit, and Show more reset on limit
-  change, live Withdraw/re-Add slot switching
+  Show N more buttons with one-shot reveal sticky behavior that clears on later renders/selection,
+  session Show less collapse back to the limit, and Show more reset on limit change, live
+  Withdraw/re-Add slot switching
   between `sidebar.section` and
   `sidebar.footer`, hover-only project
   action overlay with New session opening a draft tab, custom pinned project and session ordering,

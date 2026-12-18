@@ -127,7 +127,7 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/view.ts` | UI composition of the Projects header, project and session rows, finished-unread indicators before project names, status colors, hover action overlays (New session, Pin, drag grips), pinned-session section headings, project/session Show N more and session Show less buttons, limits and list sections. |
 | `icons/pin.svg`, `icons/sessions-stack.svg` | Plugin icons: the pushpin (`pin` is not built in) and the Home/sessions-stack glyph matching OpenCode's sidebar action. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (236 checks) covering menus, settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (240 checks) covering menus, settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, one-shot Show-more scroll, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `docs/REFERENCE.md` | Detailed behavior, settings, gestures, and the full verification history moved out of the README. |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
@@ -199,8 +199,9 @@ Retina 2x is divided by 2), with a 620 pt window fallback / 380 pt max when unav
 only** keeps the Projects header fixed and scrolls the list in a 360 pt box; **Full height (no
 scroll)** keeps natural height without a scroll container and shows an informational note to use
 Whole section or List only for tall lists. Clicking **Show N more** or showing all projects/sessions
-switches the scrollable container to sticky-bottom so the newly revealed rows are brought into
-view. Short lists keep their natural height. With **Footer** placement it fills `sidebar.footer`,
+switches to the show-all key and asks for scroll-to-reveal on that expansion render only; later
+renders (including selecting a session or route change) do not re-apply sticky-bottom, so the
+user's current scroll position stays put. Short lists keep their natural height. With **Footer** placement it fills `sidebar.footer`,
 rendered below the native session list (the host caps that footer region at 240 pt with its own
 scroll).
 
@@ -234,8 +235,8 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   stores, not in OpenCode's native pinned sessions.
 - **Projects scroll** defaults to **Whole section** (window-bound global scroll, no 360 pt cap;
   allowance 240 pt, logical height = physical `ParentBounds().height / scale`, fallback 620 pt
-  window). **List only** keeps a fixed header with a 360 pt scrollable list (showing all switches
-  the list to sticky-bottom); **Full height (no scroll)** has no scroll container and shows an
+  window). **List only** keeps a fixed header with a 360 pt scrollable list (Show more requests
+  one-shot reveal scroll); **Full height (no scroll)** has no scroll container and shows an
   informational note. Use **Projects shown** / **Sessions per project** in Settings to keep the
   list compact; Footer placement is limited by the host's 240 pt footer slot.
 - Finished/unread tracking is in-memory for the plugin's lifetime: it observes working (`busy`) →
@@ -271,17 +272,23 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 ## Verification
 
 - `bun run typecheck` passes.
-- `bun test` passes **236/236** checks, including contract 1.21 compatibility, security guards,
-  scroll-mode defaults and DPI-scaled window bounds, and mocked GitHub check/update/error flows.
+- `bun test` passes **240/240** checks, including contract 1.21 compatibility, security guards,
+  scroll-mode defaults and DPI-scaled window bounds, one-shot Show-more reveal scroll, and mocked
+  GitHub check/update/error flows.
 - Headless checks on OpenCode 2.6.4 stable and Dev cover commands and native menus, compact
   settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, the
-  window-bound Projects section with global scrolling and sticky-bottom **Show all**, and the GitHub
-  update card with a real check/install into a temporary config folder.
+  window-bound Projects section with global scrolling, **Show all** without selection jumps, and
+  the GitHub update card with a real check/install into a temporary config folder.
 - Scroll regression control: with `Windows.ParentBounds()` simulated at
   `{ height: 1200, scale: 2 }` (600 logical pt window) at 1400×600, the old raw-height code used
   maxH 960, left the 605 pt section overflowing the window and wheel did not move it (header stayed
   y=70); after dividing by `scale`, maxH is 360 and wheel scrolls the same section (header y=70 →
   -175, lumen y=104.88 → -140.13). Stable 2.6.4 fallback/headless and Dev verification pass.
+- Selection scroll regression control: with **Show N more** active on lumen and the section scrolled
+  to header y=-30, selecting the second session moved the header to y=-184 in the old code
+  (sticky-bottom re-applied on rerender); with one-shot reveal scroll the header stays y=-30 and
+  the selected session changes s1 → s3 on both stable 2.6.4 and Dev. Selecting a session at the
+  top after Show more also keeps y=70 instead of jumping.
 
 Full headless evidence, harness coverage, and historical matrix live in
 [Verification details](docs/REFERENCE.md#verification).

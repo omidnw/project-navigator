@@ -209,6 +209,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
   // Rebuild on every surface render: host drop zones register while the tree is built and are
   // pruned when a render skips them, so this subtree must not be wrapped in view.Memo.
   return (() => {
+    const revealScroll = actions.consumeRevealScroll();
     const routed = services.sessions.Routed();
     for (const group of all) {
       const entry = infos.get(group.key);
@@ -868,7 +869,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
               shrink: true,
               minH: 0,
               scrollY: true,
-              stickBottom: showAllActive,
+              stickBottom: revealScroll,
             },
             listChildren,
           ),
@@ -891,7 +892,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
           shrink: true,
           minH: 0,
           scrollY: true,
-          stickBottom: showAllActive,
+          stickBottom: revealScroll,
           gap: 1,
           pt: 2,
           pb: 4,
