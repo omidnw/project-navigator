@@ -10,8 +10,9 @@ It is written in TypeScript and loaded directly by OpenCode Desktop (no build st
 OpenCode Desktop 2.6.4 (stable, contract 1.22) and 0.0.0-dev-1491 (dev, contract 1.22). Plugin
 version is `1.0.0`. Compatibility with contract 1.21 hosts is kept at runtime: older hosts
 load a newer minor contract with one warning, commands still register, and the new `session.row`
-host-menu contribution is skipped. It requests `server-write` (Rename and Delete session) and
-`workspace-write` (the Save-As dialog for Export); everything else is UI and read-only.
+host-menu contribution is skipped. It requests `server-write` (Rename and Delete session),
+`workspace-write` (the Save-As dialog for Export), `network` + `process` (checking GitHub and
+installing plugin updates), and `windows` (reading the parent window height for the Projects list).
 
 ## Contents
 
@@ -21,9 +22,11 @@ host-menu contribution is skipped. It requests `server-write` (Rename and Delete
 - [Files](#files)
 - [Development](#development)
 - [Install](#install)
+  - [Update from GitHub](#update-from-github)
 - [Where it appears, and why it does not replace the native list](#where-it-appears-and-why-it-does-not-replace-the-native-list)
 - [Limitations](#limitations)
 - [Verification](#verification)
+- [Contributions](#contributions)
 - [Uninstall](#uninstall)
 - [Built with OpenCode](#built-with-opencode)
 - [Reference](docs/REFERENCE.md)
@@ -91,6 +94,9 @@ All screenshots use the headless fixture's fake demo project and session data.
   Copy, Export, Pin, Mute, Hide, and Delete.
 - **OpenCode actions:** optionally render New session, Home, Search sessions, and Automations rows
   inside, below, or above Projects.
+- **Updates from GitHub:** the About tab and settings page show the plugin version and repository,
+  **Check for updates** compares GitHub `main` with the installed commit, and **Update from GitHub**
+  downloads, validates, and installs the latest `main` archive into the runtime plugin folder.
 
 Full behavior, settings, gestures, and store details live in
 [Detailed behavior](docs/REFERENCE.md#detailed-behavior).
@@ -102,11 +108,12 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 
 | File | Purpose |
 | --- | --- |
-| `plugin.toml` | Manifest: id `project-sidebar`, version `1.0.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write`, twenty-two stores. |
+| `plugin.toml` | Manifest: id `project-sidebar`, version `1.0.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, twenty-three stores. |
 | `src/index.ts` | Entry: gets services/stores, connects session/tab/route signals and the minute tick, creates actions, registers native contributions and settings, attaches the slot at `sidebar.section` or `sidebar.footer` from the placement setting. |
 | `src/contributions.ts` | Host contract check, two palette commands with keybinds, and the four contract-1.22 `session.row` Pin/Unpin and Mute/Unmute menu contributions. |
-| `src/state.ts` | Typed service getters (`createServices`, including `Commands`) and the twenty-two persisted stores (`createStores`). |
-| `src/settings.ts` | Compact tabbed `Project sidebar settings` modal (`AddDialog` with `ui.dialogHeader` + `ui.tabs`: Projects, Sessions, About; one card visible per tab, with a stacked-card fallback when `ui.tabs` is absent) and dedicated `Project sidebar` settings page (`AddSettingsPage`) with stacked Projects, Sessions, and About cards, sharing the controls: Sidebar position, OpenCode actions, Projects shown, Project drag handles, Pinned projects section, Project status style, Sessions per project, Pinned sessions section, Session drag handles (native `ui.select` / `ui.switch` controls; Projects shown and Sessions per project use 3 / 6 / 9 / 12 / 15 presets, All, and a separate Custom button opening a prompt), plus the About card with author and contact links. |
+| `src/state.ts` | Typed service getters (`createServices`, including `Commands`) and the twenty-three persisted stores (`createStores`, including `update-state`). |
+| `src/update.ts` | GitHub updater: checks `omidnw/project-navigator` `main` commit, downloads the matching codeload archive, validates and installs it into `~/.config/opencode/plugins/project-sidebar` (or `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`) with Unix and Windows scripts and backup/restore. |
+| `src/settings.ts` | Compact tabbed `Project sidebar settings` modal (`AddDialog` with `ui.dialogHeader` + `ui.tabs`: Projects, Sessions, About; the About tab carries Updates + About cards, with a stacked-card fallback when `ui.tabs` is absent) and dedicated `Project sidebar` settings page (`AddSettingsPage`) with stacked Projects, Sessions, Updates, and About cards, sharing the controls: Sidebar position, OpenCode actions, Projects shown, Project drag handles, Pinned projects section, Project status style, Sessions per project, Pinned sessions section, Session drag handles (native `ui.select` / `ui.switch` controls; Projects shown and Sessions per project use 3 / 6 / 9 / 12 / 15 presets, All, and a separate Custom button opening a prompt), plus Check for updates / Update from GitHub controls and the About card with author and contact links. |
 | `src/constants.ts` | Limits, tile colors, tile image style, OpenCode favicon/ids, sort modes, group buckets, status ranks/labels/dot fills (including finished `status-success`), project status styles, hide choices and action modes. |
 | `src/format.ts` | Pure helpers: folder names, initials, relative times, fallback-title check, session keys, list/object utilities. |
 | `src/sessions.ts` | Session status ranking, hidden/reply rules, grouping into projects, project sorting. |
@@ -117,7 +124,7 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/view.ts` | UI composition of the Projects header, project and session rows, finished-unread indicators before project names, status colors, hover action overlays (New session, Pin, drag grips), pinned-session section headings, project/session Show N more and session Show less buttons, limits and list sections. |
 | `icons/pin.svg`, `icons/sessions-stack.svg` | Plugin icons: the pushpin (`pin` is not built in) and the Home/sessions-stack glyph matching OpenCode's sidebar action. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (213 checks) covering menus, settings tabs, About links, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (230 checks) covering menus, settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `docs/REFERENCE.md` | Detailed behavior, settings, gestures, and the full verification history moved out of the README. |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
@@ -155,18 +162,37 @@ To try the workspace copy for one launch without installing:
   --plugin-dir "$PWD"
 ```
 
+### Update from GitHub
+
+Open **Project sidebar settings → About** (or the **Updates** card on the Project sidebar settings
+page). The card shows version `1.0.0` and links to
+[omidnw/project-navigator](https://github.com/omidnw/project-navigator):
+
+- **Check for updates** fetches the latest commit on GitHub `main` and compares it with the
+  installed commit stored in `update-state`.
+- **Update from GitHub** downloads the codeload archive for that exact commit, validates that it
+  is `project-sidebar`, and replaces the installed plugin files in
+  `~/.config/opencode/plugins/project-sidebar` (or
+  `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`), keeping a backup and restoring it if copying
+  fails. On success it stores the new commit and shows a success toast.
+- The first check before any update has no installed-commit marker yet, so it offers an update to
+  sync the install; after updating, matching commits show **Up to date**.
+- OpenCode may ask you to reload or approve the updated plugin files after an update. The update
+  requires the `network` and `process` capabilities declared in `plugin.toml`.
+
 ## Where it appears, and why it does not replace the native list
 
 With the default **Header** placement the plugin fills the `sidebar.section` slot. The host renders
 that section at the top of the sidebar contents (in the Sidebar / Side-tabs layout), above the
 built-in **New session / Home / Search sessions / Automations** actions and above the built-in
-**Pinned / Recent / Running** sections. The project list is a 360 pt maximum-height vertical scroll
-box (`maxH: 360`, `scrollY: true`), so tall expanded lists scroll in place while the native actions
-and session list below stay visible and usable. Short lists keep their natural height. With
-**Footer** placement it fills `sidebar.footer`, rendered below the native session list (the host
-caps that footer region at 240 pt with its own scroll). The plugin cannot measure the window/sidebar
-height through the plugin API, so it cannot stretch a section to fill the exact leftover sidebar
-height.
+**Pinned / Recent / Running** sections. The whole Projects section (header and list) expands to
+its natural height up to the available window space (`Windows.ParentBounds().height` minus a
+100 pt allowance, with a 620 pt fallback and a 200 pt minimum), then scrolls vertically as one
+container so tall expanded lists stay usable without a fixed 360 pt box. Clicking **Show N more**
+or showing all projects/sessions switches the section to sticky-bottom so the newly revealed rows
+are brought into view. Short lists keep their natural height. With **Footer** placement it fills
+`sidebar.footer`, rendered below the native session list (the host caps that footer region at
+240 pt with its own scroll).
 
 In the Sidebar list layout the host draws the **New session / Home / Search sessions / Automations**
 actions inside the native `sidebar-list` region that follows `sidebar.section`; Unread/Recent/Running
@@ -189,16 +215,18 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 - GUI plugin API is experimental (`gui-experimental`); 1.x keeps the APIs used here, but the
   slot's position relative to the native sidebar is owned by the host.
 - Ordering uses `status` / `busy` / `updated` / `serverId` / `projectId` / `directory` from
-  `Sessions.List`; icons and display names come from `GET /api/project`. If a server is not
-  connected or lists no icon, the letter tile is shown instead. The plugin does not scan project
-  folders itself — it relies on the server's `ProjectIcon` discovery refreshed every minute and
-  on session events.
+  `Sessions.List`; icons and display names come from `GET /api/project`. Only embedded
+  `data:image/...` icon sources are accepted; remote URLs, server paths, and plugin-relative paths
+  are ignored. If a server is not connected or lists no usable icon, the letter tile is shown
+  instead. The plugin does not scan project folders itself — it relies on the server's
+  `ProjectIcon` discovery refreshed every minute and on session events.
 - Expanded, pinned, sort, settings and "Show more"/"Show less" state lives in this plugin's own
   stores, not in OpenCode's native pinned sessions.
-- The Projects list is bounded at 360 pt height with its own vertical scroll (the slot API exposes
-  no window or sidebar size, so it cannot fill the measured leftover height). Use **Projects shown**
-  / **Sessions per project** in Settings to keep the list compact; Footer placement is limited by
-  the host's 240 pt footer slot.
+- The Projects section expands to its natural height up to the window-bound cap (window height
+  minus a 100 pt allowance, with a 620 pt fallback and a 200 pt minimum) and then scrolls globally
+  as one container; showing all projects/sessions switches it to sticky-bottom so the newly
+  revealed bottom is visible. Use **Projects shown** / **Sessions per project** in Settings to keep
+  the list compact; Footer placement is limited by the host's 240 pt footer slot.
 - Finished/unread tracking is in-memory for the plugin's lifetime: it observes working (`busy`) →
   finished (`idle`/`error`) transitions and clears a session's marker when it becomes the routed
   session or is opened from the plugin; the plugin API does not expose host read/unread marks, so
@@ -222,18 +250,32 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   expect matching host rows to remain wherever OpenCode itself renders them.
 - Rename and Delete mutate the session through the server API (`server-write`); Export opens the
   host Save-As dialog (`workspace-write`).
+- GitHub updates use `network` to read the public repository/archive and `process` to extract and
+  replace the installed plugin files. They update the installed config folder, not a
+  `--plugin-dir` workspace copy, need a writable plugin folder and `tar` (PowerShell on Windows),
+  and target GitHub `main` because the repository has no GitHub releases/tags. There is no
+  background auto-update; both actions run when pressed in Settings.
 - Relative times refresh every minute through a cooperative `task.delay` tick.
 
 ## Verification
 
 - `bun run typecheck` passes.
-- `bun test` passes **213/213** checks, including contract 1.21 compatibility.
+- `bun test` passes **230/230** checks, including contract 1.21 compatibility, security guards,
+  and mocked GitHub check/update/error flows.
 - Headless checks on OpenCode 2.6.4 stable and Dev cover commands and native menus, compact
-  settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, and the
-  bounded Projects scroll box while the native actions and session list stay reachable below.
+  settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, the
+  window-bound Projects section with global scrolling and sticky-bottom **Show all**, and the GitHub
+  update card with a real check/install into a temporary config folder.
 
 Full headless evidence, harness coverage, and historical matrix live in
 [Verification details](docs/REFERENCE.md#verification).
+
+## Contributions
+
+Pull requests are not accepted for this project. The plugin runs inside OpenCode Desktop with
+write capabilities, and I am responsible for every line that ships, so every code change must be
+reviewed carefully to keep malicious code out. If you want a change, please open an issue
+describing the problem or idea instead; I will decide whether and how to implement it.
 
 ## Uninstall
 

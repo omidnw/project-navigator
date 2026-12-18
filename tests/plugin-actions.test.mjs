@@ -1,7 +1,10 @@
 import { test, mock } from "bun:test";
 
-const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], dialogs: [], commandsRun: [], external: [] };
+const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], dialogs: [], commandsRun: [], external: [], http: [], processes: [], dataWrites: [] };
 let nextPick = null, nextPrompt = null, nextConfirm = false;
+let nextRequestJson = null;
+let nextHttp = async () => ({ ok: false, status: 0, text: "", error: "offline" });
+let nextProcess = async () => ({ ok: true, code: 0, stdout: "", stderr: "" });
 let routeKind = "session";
 let menuSpec = null;
 const state = {};
@@ -76,7 +79,7 @@ const ctx = {
       Resource: () => ({ generation: 1, json: [] }),
       RequestAsync: async (method, path, body, options) => {
         calls.requests.push({ method, path, body, options });
-        return { ok: true, status: 200, json: { data: { info: { title: "Fix bug" }, messages: [] } } };
+        return nextRequestJson || { ok: true, status: 200, json: { data: { info: { title: "Fix bug" }, messages: [] } } };
       },
     };
     if (name === "Images") return { Load: (s) => "img:" + s };
@@ -84,6 +87,24 @@ const ctx = {
       Platform: "macos",
       Route: () => ({ kind: routeKind }),
       RouteChanged: { Connect() {} },
+      TempDir: () => "/tmp/project-sidebar-test",
+      Arg: () => null,
+      WriteDataFileAsync: async (rel, content, options) => {
+        calls.dataWrites.push({ rel, content, options, bytes: content && (content.byteLength ?? content.length) });
+        return { ok: true };
+      },
+    };
+    if (name === "Http") return {
+      FetchAsync: async (request) => {
+        calls.http.push(request);
+        return await nextHttp(request);
+      },
+    };
+    if (name === "Process") return {
+      RunAsync: async (spec) => {
+        calls.processes.push(spec);
+        return await nextProcess(spec);
+      },
     };
     if (name === "Commands") return {
       Run: (id) => { calls.commandsRun.push(id); return true; },
@@ -140,6 +161,34 @@ const nodesIn = (controls) => controls.flatMap((control) => walk(control));
 const results = [];
 const check = (name, cond, extra) => { results.push((cond ? "PASS " : "FAIL ") + name + (cond ? "" : " :: " + JSON.stringify(extra))); };
 
+{
+  const { projectIcon, tileColor } = await import("../src/projects.ts");
+  const { sanitizeFileName } = await import("../src/format.ts");
+  check("project icon accepts data image sources", projectIcon({ id: "x", icon: { url: "data:image/png;base64,AAAA" } }).image === "data:image/png;base64,AAAA");
+  check(
+    "project icon rejects remote, server-path and plugin-relative sources",
+    projectIcon({ id: "x", icon: { url: "https://tracker.example/pixel.png" } }).image === "" &&
+      projectIcon({ id: "x", icon: { override: "/api/session/secret" } }).image === "" &&
+      projectIcon({ id: "x", icon: { override: "icons/pin.svg" } }).image === "",
+  );
+  check("project icon keeps the OpenCode favicon", projectIcon({ id: "012780c4098d08caa4ea8c479ed0a4690489f38d" }).image.startsWith("data:image/svg+xml"));
+  check(
+    "tile color ignores inherited object keys",
+    tileColor("alpha", "constructor") === tileColor("alpha") &&
+      tileColor("alpha", "__proto__") === tileColor("alpha") &&
+      tileColor("alpha", "toString") === tileColor("alpha") &&
+      tileColor("alpha", "red") === "avatar-red",
+  );
+  check(
+    "export filename sanitizer strips path and control characters",
+    sanitizeFileName("../\\evil\u0000name") === "evil name" &&
+      sanitizeFileName("..") === "" &&
+      sanitizeFileName(".hidden") === "hidden" &&
+      sanitizeFileName("name...") === "name",
+    { path: sanitizeFileName("../\\evil\u0000name"), dots: sanitizeFileName(".."), hidden: sanitizeFileName(".hidden"), trailing: sanitizeFileName("name...") },
+  );
+}
+
 state["expanded-projects"] = ["local::p1"];
 let tree = render();
 check("session row context frame", !!sessionFrame(tree, "s1")?.props.onContextMenu);
@@ -183,6 +232,19 @@ const expReq = calls.requests[calls.requests.length - 1];
 check("export GET", expReq.method === "GET" && expReq.path === "/api/experimental/session/s1/export", expReq);
 check("export save", calls.saves.length === 1 && calls.saves[0].name === "Fix bug.json" && calls.saves[0].content.includes("messages"), calls.saves);
 check("export toast", calls.toasts.some((t) => t[0] === "success" && t[1] === "Session exported"), calls.toasts);
+
+nextRequestJson = { ok: true, status: 200, json: { data: { info: { title: "../\\escape\u0000name" }, messages: [] } } };
+nextPick = "export"; await fire(sessionHandler, { x: 100, y: 150 });
+const sanitizedSave = calls.saves[calls.saves.length - 1];
+check("export sanitizes unsafe title characters", sanitizedSave && sanitizedSave.name === "escape name.json", sanitizedSave);
+const originalSessionId = sessions[0].id;
+sessions[0].id = "../evil\\id";
+nextRequestJson = { ok: true, status: 200, json: { data: { info: { title: "///" }, messages: [] } } };
+nextPick = "export"; await fire(sessionHandler, { x: 100, y: 150 });
+const fallbackSave = calls.saves[calls.saves.length - 1];
+sessions[0].id = originalSessionId;
+nextRequestJson = null;
+check("export sanitizes fallback filename", fallbackSave && fallbackSave.name === "session- evil id.json", fallbackSave);
 
 nextPick = "pin"; await fire(sessionHandler, { x: 100, y: 150 });
 check("pin store", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s1"]), state["pinned-sessions"]);
@@ -352,9 +414,11 @@ sessionsTabTabs.props.onChange({ value: "about" });
 const aboutTabNode = dialogSpec.render(view, {});
 const aboutTabTabs = walk(aboutTabNode).find((n) => n.kind === "tabs");
 const aboutTabLists = walk(aboutTabNode).filter((n) => n.kind === "settingsList");
-check("settings dialog tabs switch to About", state["settings-tab"] === "about" && aboutTabTabs.props.value === "about" && aboutTabLists.length === 1 && aboutTabLists[0].props.key === "project-sidebar-settings-about", { state: state["settings-tab"], tabs: aboutTabTabs.props.value, lists: aboutTabLists.map((l) => l.props.key) });
+const aboutTabUpdates = aboutTabLists.find((l) => l.props?.key === "project-sidebar-settings-updates");
+const aboutTabAbout = aboutTabLists.find((l) => l.props?.key === "project-sidebar-settings-about");
+check("settings dialog tabs switch to About with Updates and About cards", state["settings-tab"] === "about" && aboutTabTabs.props.value === "about" && aboutTabLists.length === 2 && !!aboutTabUpdates && !!aboutTabAbout, { state: state["settings-tab"], tabs: aboutTabTabs.props.value, lists: aboutTabLists.map((l) => l.props.key) });
 {
-  const about = aboutTabLists[0];
+  const about = aboutTabAbout;
   const aboutNodes = nodesIn(about.rows);
   const aboutTexts = aboutNodes.filter((n) => n.kind === "text").map((n) => n.content);
   const richNodes = aboutNodes.filter((n) => n.kind === "rich");
@@ -364,6 +428,51 @@ check("settings dialog tabs switch to About", state["settings-tab"] === "about" 
   richNodes[0].props.onLink({ href: links[0].href });
   richNodes[2].props.onLink({ href: links[2].href });
   check("About links open through the host", JSON.stringify(calls.external) === JSON.stringify(["https://www.linkedin.com/in/omid-reza-keshtkar/", "mailto:omidrezakeshtkar@outlook.com"]), calls.external);
+  calls.external.length = 0;
+  for (const href of ["javascript:alert(1)", "file:///etc/passwd", "http://example.com/a", "data:text/html,hi", "mailto:not-an-email", ""]) {
+    richNodes[0].props.onLink({ href });
+  }
+  check("unsafe external link schemes are rejected", calls.external.length === 0, calls.external);
+}
+{
+  let updatesList = aboutTabUpdates;
+  const updatesNodes = nodesIn(updatesList.rows);
+  const versionText = updatesNodes.find((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-version")?.content;
+  const repoLink = updatesNodes.find((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "https://github.com/omidnw/project-navigator"));
+  check("updates card shows plugin version and repository link", versionText === "Version 1.0.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
+  const checkButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check");
+  const installButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install");
+  check("updates card has check and install buttons", !!checkButton && !!installButton && checkButton.props.text === "Check for updates" && installButton.props.text === "Update from GitHub", { check: checkButton && checkButton.props, install: installButton && installButton.props });
+  const latestSha = "b".repeat(40);
+  nextHttp = async (req) => {
+    if (req.url === "https://api.github.com/repos/omidnw/project-navigator/commits/main") return { ok: true, status: 200, json: { sha: latestSha, commit: { message: "feat: latest change\n\nbody", committer: { date: "2026-12-19T00:00:00Z" } } } };
+    if (req.url === "https://codeload.github.com/omidnw/project-navigator/tar.gz/" + latestSha) return { ok: true, status: 200, bytes: new Uint8Array([31, 139, 8, 0]) };
+    return { ok: false, status: 404, error: "not found" };
+  };
+  await checkButton.props.onPress();
+  check("update check fetches GitHub main commit", state["update-state"].latestCommit === latestSha && state["update-state"].latestSubject === "feat: latest change" && state["update-state"].latestDate === "2026-12-19T00:00:00Z" && typeof state["update-state"].checkedAt === "string" && calls.http.some((r) => r.url.endsWith("/commits/main")), state["update-state"]);
+  let node = dialogSpec.render(view, {});
+  updatesList = walk(node).filter((n) => n.kind === "settingsList").find((l) => l.props.key === "project-sidebar-settings-updates");
+  check("update check shows update available status", nodesIn(updatesList.rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-status" && /Update available/.test(n.content || "") && /bbbbbbb/.test(n.content || "")) && nodesIn(updatesList.rows).some((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check" && n.props.disabled === false), nodesIn(updatesList.rows).filter((n) => n.kind === "text").map((n) => [n.props?.key, n.content]));
+  calls.dataWrites.length = 0; calls.processes.length = 0; calls.toasts.length = 0;
+  nextProcess = async () => ({ ok: true, code: 0, stdout: "/tmp/plugins/project-sidebar\n", stderr: "" });
+  await nodesIn(updatesList.rows).find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install").props.onPress();
+  const proc = calls.processes[0];
+  check("update downloads archive and runs installer", calls.dataWrites.length === 1 && calls.dataWrites[0].rel === "project-sidebar-update.tar.gz" && calls.dataWrites[0].bytes === 4 && calls.dataWrites[0].options?.temp === true && calls.http.some((r) => r.url === "https://codeload.github.com/omidnw/project-navigator/tar.gz/" + latestSha && r.responseType === "bytes") && !!proc && proc.program === "/bin/sh" && proc.cwd === "/tmp/project-sidebar-test" && proc.args[0] === "-c" && proc.args[1].includes("project-sidebar") && proc.args[1].includes("tar -xzf project-sidebar-update.tar.gz") && proc.args[1].includes("OPENCODE_CONFIG_DIR"), { writes: calls.dataWrites, proc: proc && { program: proc.program, cwd: proc.cwd, arg1: proc.args && proc.args[1] && proc.args[1].slice(0, 80) } });
+  check("update stores installed commit and reports success", state["update-state"].installedCommit === latestSha && state["update-state"].installedCommit === state["update-state"].latestCommit && calls.toasts.some((t) => t[0] === "success" && t[1] === "Project sidebar updated"), { state: state["update-state"], toasts: calls.toasts });
+  node = dialogSpec.render(view, {});
+  updatesList = walk(node).filter((n) => n.kind === "settingsList").find((l) => l.props.key === "project-sidebar-settings-updates");
+  check("update success status shows updated commit", nodesIn(updatesList.rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-status" && /Updated to bbbbbbb/.test(n.content || "")) && nodesIn(updatesList.rows).some((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install" && n.props.disabled === false), nodesIn(updatesList.rows).filter((n) => n.kind === "text").map((n) => n.content));
+  await nodesIn(updatesList.rows).find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check").props.onPress();
+  node = dialogSpec.render(view, {});
+  updatesList = walk(node).filter((n) => n.kind === "settingsList").find((l) => l.props.key === "project-sidebar-settings-updates");
+  check("update check reports up to date when installed matches main", nodesIn(updatesList.rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-status" && /Up to date with GitHub main \(bbbbbbb\)/.test(n.content || "")), nodesIn(updatesList.rows).filter((n) => n.kind === "text").map((n) => n.content));
+  nextHttp = async () => ({ ok: false, status: 0, text: "", error: "offline" });
+  await nodesIn(updatesList.rows).find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check").props.onPress();
+  node = dialogSpec.render(view, {});
+  updatesList = walk(node).filter((n) => n.kind === "settingsList").find((l) => l.props.key === "project-sidebar-settings-updates");
+  check("update check reports GitHub failures inline", nodesIn(updatesList.rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-status" && /Could not check GitHub: offline/.test(n.content || "")), nodesIn(updatesList.rows).filter((n) => n.kind === "text").map((n) => n.content));
+  state["update-activity"] = { phase: "idle" };
 }
 aboutTabTabs.props.onChange({ value: "projects" });
 check("settings dialog tabs return to Projects", state["settings-tab"] === "projects", state["settings-tab"]);
@@ -373,7 +482,7 @@ check("settings dialog tabs return to Projects", state["settings-tab"] === "proj
   const legacyNode = dialogSpec.render(view, {});
   ui.tabs = savedTabs;
   const legacyLists = walk(legacyNode).filter((n) => n.kind === "settingsList");
-  check("settings modal falls back to stacked cards without ui.tabs", legacyLists.length === 3 && legacyLists.map((l) => l.props.title).join(",") === "Projects,Sessions,About", legacyLists.map((l) => [l.props.title, l.rows.length]));
+  check("settings modal falls back to stacked cards without ui.tabs", legacyLists.length === 4 && legacyLists.map((l) => l.props.title).join(",") === "Projects,Sessions,Updates,About", legacyLists.map((l) => [l.props.title, l.rows.length]));
 }
 const dialogControlNodes = nodesIn(dialogControls());
 check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 5 && dialogControlNodes.filter((c) => c.kind === "switch").length === 4 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, dialogControlNodes.map((c) => c.kind));
@@ -605,7 +714,7 @@ state["sort-mode"] = "running";
 check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
 const pageNode = settingsPages[0].render(view, {});
 const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
-check("settings page renders Projects, Sessions and About lists", pageLists.length === 3 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "About" && pageLists[0].rows.length === 6 && pageLists[1].rows.length === 3 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")), pageLists.map((list) => [list.props.title, list.rows.length]));
+check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 6 && pageLists[1].rows.length === 3 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.0.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
 const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
 const pageControlNodes = nodesIn(pageControls);
 check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 5 && pageControlNodes.filter((c) => c.kind === "switch").length === 4 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
@@ -922,7 +1031,8 @@ state["expanded-projects"] = [];
 tree = render();
 {
   const projectList = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "list");
-  check("projects list is a bounded vertical scroll box", projectList?.props?.scrollY === true && projectList.props.maxH === 360 && projectList.props.shrink === true && projectList.props.minH === 0, projectList && projectList.props);
+  const rootSection = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "project-sidebar");
+  check("projects section scrolls globally at its window-bound height", rootSection?.props?.scrollY === true && rootSection.props.maxH === 520 && rootSection.props.shrink === true && rootSection.props.minH === 0 && rootSection.props.stickBottom === false && projectList?.props?.scrollY === undefined && projectList?.props?.maxH === undefined, { root: rootSection && rootSection.props, list: projectList && projectList.props });
   const sequence = projectList
     ? projectList.children
         .map((n) => {

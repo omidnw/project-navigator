@@ -22,11 +22,22 @@ export interface ProjectInfoEntry {
 
 /** Picks the avatar color token for a project: its chosen color, else a stable name hash. */
 export function tileColor(name: string, colorChoice?: string): SemanticToken {
-  const chosen = typeof colorChoice === "string" ? COLOR_TILES[colorChoice.trim().toLowerCase()] : undefined;
+  const key = typeof colorChoice === "string" ? colorChoice.trim().toLowerCase() : "";
+  const chosen = Object.prototype.hasOwnProperty.call(COLOR_TILES, key) ? COLOR_TILES[key] : undefined;
   if (chosen) return chosen;
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   return TILE_COLORS[hash % TILE_COLORS.length];
+}
+
+/**
+ * Only self-contained data images are accepted from project metadata. URL, server-path and
+ * plugin-relative sources from GET /api/project would make the host fetch remote or local
+ * resources on render.
+ */
+function safeImageSource(raw: unknown): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  return /^data:image\//i.test(value) ? value : "";
 }
 
 /**
@@ -36,9 +47,9 @@ export function tileColor(name: string, colorChoice?: string): SemanticToken {
  */
 export function projectIcon(info: ProjectInfo | null): { image: string; color: string } {
   const icon = info && typeof info.icon === "object" && info.icon ? info.icon : {};
-  const override = typeof icon.override === "string" ? icon.override.trim() : "";
+  const override = safeImageSource(icon.override);
   const color = typeof icon.color === "string" ? icon.color.trim() : "";
-  const url = typeof icon.url === "string" ? icon.url.trim() : "";
+  const url = safeImageSource(icon.url);
   if (override) return { image: override, color: "" };
   if (color) return { image: "", color };
   if (info && OPENCODE_PROJECT_IDS.includes(String(info.id || ""))) return { image: OPENCODE_FAVICON, color: "" };

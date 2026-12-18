@@ -11,9 +11,9 @@ The installed runtime copy is `~/.config/opencode/plugins/project-sidebar/`; it 
 - `src/index.ts` — window entry: services/stores, session/tab signals, minute tick, actions, contributions, settings, sidebar slot.
 - `src/contributions.ts` — contract check, palette commands/keybinds, native `session.row` menu items (contract 1.22+).
 - `src/view.ts` — UI tree for Projects header, project/session rows, hover overlays, drag/drop zones, sections, optional OpenCode action rows.
-- `src/actions.ts` — imperative actions, host command wrappers and store mutations; `src/menus.ts` — pure menu builders; `src/settings.ts` — compact tabbed settings modal and stacked settings page.
+- `src/actions.ts` — imperative actions, host command wrappers and store mutations; `src/menus.ts` — pure menu builders; `src/settings.ts` — compact tabbed settings modal (Updates + About cards) and stacked settings page; `src/update.ts` — GitHub commit check, archive download, validation, and Unix/Windows install scripts.
 - `src/projects.ts`, `src/sessions.ts`, `src/progress.ts` — domain logic; `src/constants.ts`, `src/format.ts`, `src/state.ts` — constants, helpers, services/stores.
-- `plugin.toml` — manifest: id `project-sidebar`, version `1.0.0`, contract `1.22`, capabilities `server-write` + `workspace-write`, 22 stores.
+- `plugin.toml` — manifest: id `project-sidebar`, version `1.0.0`, contract `1.22`, capabilities `server-write` + `workspace-write` + `network` + `process`, 23 stores.
 - `tests/plugin-actions.test.mjs` — Bun mock-host harness; `icons/pin.svg`, `icons/sessions-stack.svg` — plugin icons.
 
 ## Commands

@@ -3,6 +3,8 @@
 import ui from "@opencode/ui";
 import { openCodeActionsOrDefault, placementOrDefault, projectStatusStyleOrDefault } from "./constants";
 import type { Stores } from "./state";
+import { createUpdater, PLUGIN_REPO_URL, PLUGIN_VERSION } from "./update";
+import type { UpdateActivity, Updater } from "./update";
 
 export const SETTINGS_DIALOG_ID = "settings";
 
@@ -308,6 +310,51 @@ function aboutList(view: View, key: string, openLink: (event: UiEvent) => void, 
   ]);
 }
 
+function updateCard(view: View, key: string, updater: Updater, openLink: (event: UiEvent) => void, titled = true): UiNode {
+  const status = updater.status();
+  const activity = updater.activity();
+  const busy = updater.busy();
+  return ui.settingsList(titled ? { key, title: "Updates" } : { key }, [
+    ui.col({ key: key + "-content", w: "full", py: 14, gap: 8 }, [
+      ui.text("Version " + PLUGIN_VERSION, { key: key + "-version", size: 12, color: "text-weak" }),
+      ui.text(status.text, { key: key + "-status", size: 12, color: status.color, wrap: true }),
+      ui.row({ key: key + "-actions", gap: 8, align: "center" }, [
+        ui.button({
+          key: key + "-check",
+          text: "Check for updates",
+          variant: "outline",
+          size: "small",
+          label: "Check for updates",
+          loading: activity.phase === "checking",
+          disabled: busy,
+          onPress: view.Handler(async () => {
+            await updater.check();
+          }),
+        }),
+        ui.button({
+          key: key + "-install",
+          text: "Update from GitHub",
+          variant: "primary",
+          size: "small",
+          label: "Update from GitHub",
+          loading: activity.phase === "updating",
+          disabled: busy,
+          onPress: view.Handler(async () => {
+            await updater.update();
+          }),
+        }),
+      ]),
+      ui.rich(
+        [
+          "Repository: ",
+          { text: "github.com/omidnw/project-navigator", href: PLUGIN_REPO_URL, underline: true, color: "text-interactive" },
+        ],
+        { key: key + "-repo", size: 12, color: "text-weak", wrap: true, selectable: true, onLink: view.Handler(openLink) },
+      ),
+    ]),
+  ]);
+}
+
 type SettingsTab = "projects" | "sessions" | "about";
 
 function settingsTabValue(raw: unknown): SettingsTab {
@@ -326,10 +373,24 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
   const Toast = ctx.GetService("Toast");
   const System = ctx.GetService("System");
   const Store = ctx.GetService("Store");
+  const Http = ctx.GetService("Http");
+  const Process = ctx.GetService("Process");
+  const App = ctx.GetService("App");
   const settingsTab = Store.Memory<string>("settings-tab", "projects");
+  const updateActivity = Store.Memory<UpdateActivity>("update-activity", { phase: "idle" });
+  const updater = createUpdater({
+    http: Http,
+    process: Process,
+    app: App,
+    toast: Toast,
+    state: stores.updateState,
+    activity: updateActivity,
+    platform: String(App.Platform || ""),
+  });
   const openLink = (event: UiEvent): void => {
-    const href = String(event.href || "");
-    if (href && typeof System.OpenExternal === "function") System.OpenExternal(href);
+    const href = String(event.href || "").trim();
+    const safe = /^https:\/\/[^\s]+$/i.test(href) || /^mailto:[^\s]+@[^\s]+$/i.test(href);
+    if (safe && typeof System.OpenExternal === "function") System.OpenExternal(href);
   };
   const limitTools: LimitTools = {
     prompt: (options) => Dialog.PromptAsync(options),
@@ -353,6 +414,8 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         stores.pinnedSessionSection.Version(),
         stores.sessionDragHandles.Version(),
         settingsTab.Version(),
+        stores.updateState.Version(),
+        updateActivity.Version(),
       ].join(":");
       return view.Memo("project-sidebar-settings-dialog", version, () => {
         const projectsCard = (titled: boolean): UiNode =>
@@ -367,6 +430,8 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
           );
         const aboutCard = (titled: boolean): UiNode =>
           aboutList(view, "project-sidebar-settings-about", openLink, titled);
+        const updatesCard = (): UiNode =>
+          updateCard(view, "project-sidebar-settings-updates", updater, openLink, false);
 
         const content: UiNode[] = [];
         if (tabbed) {
@@ -385,10 +450,15 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
               ? projectsCard(false)
               : activeTab === "sessions"
                 ? sessionsCard(false)
-                : aboutCard(false),
+                : ui.col({ key: "project-sidebar-settings-about-tab", w: "full", gap: 12 }, [updatesCard(), aboutCard(false)]),
           );
         } else {
-          content.push(projectsCard(true), sessionsCard(true), aboutCard(true));
+          content.push(
+            projectsCard(true),
+            sessionsCard(true),
+            updateCard(view, "project-sidebar-settings-updates", updater, openLink, true),
+            aboutCard(true),
+          );
         }
 
         return ui.col({ key: "project-sidebar-settings-dialog", w: "full", shrink: true, minH: 0, pb: 16 }, [
@@ -444,8 +514,13 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         keywords: "drag grip handle hide show session pinned reorder",
       },
     ],
-    render: (view) =>
-      ui.col({ key: "project-sidebar-settings-page", w: "full", gap: 16 }, [
+    render: (view) => {
+      const updates = view.Memo(
+        "project-sidebar-page-updates",
+        [stores.updateState.Version(), updateActivity.Version()].join(":"),
+        () => updateCard(view, "project-sidebar-page-updates", updater, openLink),
+      );
+      return ui.col({ key: "project-sidebar-settings-page", w: "full", gap: 16 }, [
         ui.settingsList(
           { key: "project-sidebar-page-projects", title: "Projects" },
           projectSettingsRows(view, stores, "project-sidebar-page", limitTools),
@@ -454,7 +529,9 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
           { key: "project-sidebar-page-sessions", title: "Sessions" },
           sessionSettingsRows(view, stores, "project-sidebar-page", limitTools),
         ),
+        updates,
         aboutList(view, "project-sidebar-page-about", openLink),
-      ]),
+      ]);
+    },
   });
 }

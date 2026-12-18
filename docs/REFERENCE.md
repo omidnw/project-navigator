@@ -139,14 +139,14 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     the Projects header (and stays visible while the list is collapsed). It opens the native
     **Project sidebar settings** modal (`ctx.AddDialog` + `Dialog.Open("settings")`) with a compact
     three-tab bar (**Projects**, **Sessions**, **About**) built with `ui.tabs`; only the active
-    tab's card is shown, so the modal height is 480×613 on Projects, 480×377 on Sessions, and
-    480×249 on About at default sizes with no scrollbar. The active tab is remembered in a memory
-    store (`settings-tab`), and hosts without `ui.tabs` fall back to the stacked cards. Changing a
-    control updates its store and the sidebar live.
+    tab's cards are shown, so the modal height is 480×613 on Projects, 480×377 on Sessions, and
+    480×382 on About (Updates + About cards) at default sizes with no scrollbar. The active tab is
+    remembered in a memory store (`settings-tab`), and hosts without `ui.tabs` fall back to the
+    stacked cards. Changing a control updates its store and the sidebar live.
   - A dedicated **Project sidebar** page also exists in Settings (navigation icon `sidebar`,
-    search entries for all nine settings) with the same **Projects**, **Sessions**, and **About**
-    cards stacked for the full-page layout. The old rows under **Settings → Plugins** were removed
-    so the settings are not buried there.
+    search entries for all nine settings) with the same **Projects**, **Sessions**, **Updates**, and
+    **About** cards stacked for the full-page layout. The old rows under **Settings → Plugins**
+    were removed so the settings are not buried there.
   - **Projects** card:
     - **Sidebar position** (`placement`): **Header** (default, `sidebar.section` at the top) or
       **Footer** (`sidebar.footer`, below the native session list — the host's footer slot has its
@@ -178,17 +178,37 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
       **Sessions** heading (with count) above the rest of the sessions.
     - **Session drag handles** (`session-drag-handles`, default on): show/hide the drag grip on
       pinned session rows; **Move up** / **Move down** remain in the context menu.
-  - **About** tab in the modal and **About** card at the end of the settings page: shows **Omid Reza
-    Keshtkar** with clickable **LinkedIn** (`https://www.linkedin.com/in/omid-reza-keshtkar/`),
-    **Website** (`https://omidrezakeshtkar.dev`), and **Feedback** email
-    (`omidrezakeshtkar@outlook.com`, opens `mailto:`) links through the host's external opener.
-- **Bounded scrolling list**: the Projects list is a 360 pt maximum-height vertical scroll box
-  (`scrollY: true`, `maxH: 360`, `shrink: true`, `minH: 0`). When content exceeds 360 pt — for
-  example with many expanded projects or sessions — wheel/trackpad scrolling moves the rows inside
-  the box while the header, native actions, and native session list below remain visible and
-  interactive. Short lists keep their natural height. The host slot API does not expose the
-  window/sidebar height, so the section cannot stretch itself to fill exactly the leftover sidebar
-  height.
+  - **About** tab in the modal (Updates + About cards) and **About** card at the end of the
+    settings page: shows **Omid Reza Keshtkar** with clickable **LinkedIn**
+    (`https://www.linkedin.com/in/omid-reza-keshtkar/`), **Website** (`https://omidrezakeshtkar.dev`),
+    and **Feedback** email (`omidrezakeshtkar@outlook.com`, opens `mailto:`) links through the
+    host's external opener.
+  - **Updates from GitHub** (`src/update.ts`, in the modal's About tab and the **Updates** card on
+    the settings page): shows version `1.0.0` and a link to
+    `https://github.com/omidnw/project-navigator`, with **Check for updates** and **Update from
+    GitHub** buttons. Check fetches `https://api.github.com/repos/omidnw/project-navigator/commits/main`
+    and stores `latestCommit`, `latestSubject`, `latestDate`, and `checkedAt` in `update-state`
+    (`Store.Memory` holds the transient `update-activity` phase). Status shows checking, updating,
+    error, updated, up to date (`installedCommit === latestCommit`), or update available (including
+    the first check with no installed-commit marker). Update fetches the commit again, downloads
+    `https://codeload.github.com/omidnw/project-navigator/tar.gz/<sha>` as bytes, saves it to
+    `App.TempDir()` via `WriteDataFileAsync("project-sidebar-update.tar.gz", bytes, { temp: true })`,
+    and runs `/bin/sh` with `tar -xzf` + staging/copy on macOS/Linux, or PowerShell with `tar.exe`
+    on Windows. The script verifies `plugin.toml` has `id = "project-sidebar"` and `src/index.ts`
+    exists, backs up and replaces the installed files in
+    `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/plugins/project-sidebar`, and restores the
+    backup on copy failure. Success stores `installedCommit` and shows a toast; failures show inline
+    error text and an error toast. Requires manifest capabilities `network` and `process`.
+- **Window-bound global scroll with sticky-bottom Show all**: the Projects section root (header,
+  list, and optional OpenCode actions) grows to its natural height up to
+  `maxH = max(200, windowHeight - 100)` using `Windows.ParentBounds().height`, with a 620 pt window
+  fallback (520 pt max height) when headless or unavailable, then scrolls vertically as one
+  container (`scrollY: true`). When **Show N more** / Show all projects or sessions is active, the
+  root uses key `project-sidebar-show-all:...` plus `stickBottom: true` so the newly mounted section
+  scrolls to the revealed bottom; collapsing Show all returns to the top-anchored `project-sidebar`
+  key. Short sections keep their natural height and no fixed 360 pt box is imposed. Requires the
+  `windows` manifest capability for the actual window height; the conservative fallback keeps the
+  section inside typical windows and still scrolls when content exceeds 520 pt.
 - **Collapse the whole list** by clicking the **Projects** title in the header (`projects-collapsed`
   store). The header carries the app's folder icon beside the title (matching the Projects name);
   while collapsed the sliders button hides (the settings button stays visible), and reopening
@@ -235,10 +255,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   for 2.6.4, contract 1.22) passes with no errors; the installed runtime folder matches the
   workspace copy.
 - Headless scroll check on 2.6.4 stable (`new-navigation-busy`, 1400×900, all six projects
-  expanded): the Projects list is capped at 360 pt and scrolls internally — wheel scrolling moved
-  lumen from y=99 to y=-111 and **Show 6 more** for kiln from y=529 to y=319 while the native
-  actions and first native tab stayed fixed at y=463 and y=594. Before the fix the tall list pushed
-  the native tabs to y=1007 (offscreen) and wheel scrolling did nothing.
+  expanded): the Projects section expands naturally to 605 pt (header y=70, lumen y=99) inside the
+  520 pt fallback max height and scrolls globally as one container — wheel scrolling moved the
+  header from y=70 to y=-15 and lumen from y=99 to y=14 while the native actions stayed fixed at
+  y=588. Showing all sessions remounted the root as `project-sidebar-show-all:...` with
+  `stickBottom: true`, scrolling to the bottom (lumen y=-189, atlas-cli y=527, native actions still
+  at y=588).
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
   version `1.0.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
@@ -249,24 +271,27 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   0.0.0-dev-1491.
 - Current 2.6.4 stable and Dev headless settings checks: the gear opens the tabbed modal at
   480×612.5 (Projects tab), clicking **Sessions** switches the card and shrinks it to 480×377, and
-  clicking **About** shows **Omid Reza Keshtkar**, LinkedIn URL, website, and feedback email in a
-  480×249 dialog; the three contacts render as `ui.rich` links routed through `System.OpenExternal`.
-  All tabs fit without scrolling; `settings-tab` keeps the active tab. Without `ui.tabs` the modal
-  falls back to three stacked cards.
+  clicking **About** shows the Updates and About cards in a 480×382 dialog with **Omid Reza
+  Keshtkar**, LinkedIn URL, website, and feedback email; the three contacts render as `ui.rich`
+  links routed through `System.OpenExternal`. All tabs fit without scrolling; `settings-tab` keeps
+  the active tab. Without `ui.tabs` the modal falls back to four stacked cards
+  (Projects, Sessions, Updates, About).
 - Current 2.6.4 stable and Dev headless checks for **OpenCode actions**: selecting **Inside Projects** places the four 28-pt rows
   directly under the Projects header (y103-228) and above the project list (starts y229), selecting
   **Below Projects** puts them after the list, and selecting **Above Projects** places them before
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (213 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (230 checks) now also covers command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
   updates, `hostContractAtLeast` parsing, the settings tab bar and tab switching (Projects, Sessions,
   About) with the legacy stacked-card fallback, the OpenCode actions setting/select and rendered
   inside/below/above/off rows with host-command and active-route checks, the About card with the
-  author, LinkedIn, website, and mailto feedback links plus their external-open handler, session
-  Show more / Show less expansion and collapse, and a simulated contract 1.21 host (no
-  `AddMenuItem`): commands register and no exception is raised.
+  author, LinkedIn, website, and mailto feedback links plus their external-open handler, the
+  Updates card (version/repo, mocked GitHub check, codeload archive download, temp archive write,
+  installer process, installed-commit store, success/up-to-date/error states), session Show more /
+  Show less expansion and collapse, and a simulated contract 1.21 host (no `AddMenuItem`): commands
+  register and no exception is raised.
   The installed folder matches the workspace copy.
 - The source keeps compatibility with older contract 1.21 hosts via runtime checks
   (`typeof ctx.AddCommand`, `typeof ctx.AddMenuItem`, and `plugin.contract` minor-version gating);
@@ -323,8 +348,8 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   moved the project to the top, Expand sessions opened the project, header Hide projects collapsed
   the list, Delete opened the confirm dialog, Rename opened the prompt with the current title, and
   Export surfaced the expected "Server local is not connected" error toast in the fixture.
-- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 213/213
-  checks: menu structure (session, project, header and List options with all submenus),
+- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 230/230
+  checks: security guards (data-only project icons, own-property tile colors, sanitized export filenames, https/mailto external links), menu structure (session, project, header and List options with all submenus),
   PATCH/DELETE/export requests and options, export Save-As name and content, Copy actions,
   pin/mute/hide stores, hidden filtering and until-reply hiding, all-hidden recovery, project
   actions, List options pick handling (sort, group by, time, pin action, hide action modes), quick
@@ -377,10 +402,10 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the settings-gear button (x183) to the left of the rightmost List options sliders button (x209),
   with no selected-sort text label; clicking the gear opened the native
   `project-sidebar.settings` dialog's current compact tabbed layout (480×613 Projects tab,
-  480×377 Sessions tab, 480×249 About tab; hosts without `ui.tabs` use the historical stacked
-  cards) with the title, description, **Projects**, **Sessions**, and **About** tabs (six Project
-  rows, three Session rows, About author + links), five selects and four switches,
-  all visible on the active tab without scrolling. The **Project status
+  480×377 Sessions tab, 480×382 About tab with Updates + About; hosts without `ui.tabs` use the
+  historical stacked cards) with the title, description, **Projects**, **Sessions**, and **About**
+  tabs (six Project rows, three Session rows, Updates controls + About author + links), five selects
+  and four switches, all visible on the active tab without scrolling. The **Project status
   style** select renders with **Detailed (2-3 dots)** (the default), **Compact (1 dot)** and
   **Off**. Clicking the sliders button at its new rightmost position still opened the List
   options menu. Choosing **Footer** in Sidebar position updated the dialog select, moved the
@@ -432,5 +457,15 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   sections and harbor's session Pinned(1)/Sessions(1) sections together on Dev and 2.6.3 stable;
   disabling the projects setting returned the flat pinned-first list.
 - The installed copy in the global plugins folder triggers the host's first-run Enable prompt
-  (now listing `server-write` and `workspace-write`); live trust approval and live click-through
-  in the real window were not automated.
+  (now listing `server-write`, `workspace-write`, `network`, `process`, and `windows`); live trust approval
+  and live click-through in the real window were not automated.
+- Headless GitHub update check/install on 2.6.4 stable with `OPENCODE_CONFIG_DIR` pointing at a
+  temporary config folder: the About tab showed **Version 1.0.0**, **Check for updates**, **Update
+  from GitHub**, and the repository link in a 480×382 dialog. Clicking Check fetched GitHub `main`
+  and displayed **Update available: GitHub main 2d4e3b2 — fix: restore bounded scrolling for
+  projects list. Update to sync this install.** Clicking Update downloaded the codeload archive for
+  that commit, ran the installer, showed **Updated to 2d4e3b2. Reload the plugin if it does not
+  reload automatically.** plus the success toast, and created
+  `plugins/project-sidebar/{src,icons,plugin.toml,package.json,tsconfig.json,README.md}` in the
+  temporary config folder. (2d4e3b2 was GitHub `main` at test time, before this update feature was
+  committed.)

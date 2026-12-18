@@ -2,7 +2,7 @@
 
 import { groupByOrDefault, hideActionOrDefault, HIDE_CHOICES, sortModeOrDefault } from "./constants";
 import { SETTINGS_DIALOG_ID } from "./settings";
-import { plainObject, sessionKeyOf, stringList, toggled } from "./format";
+import { plainObject, sanitizeFileName, sessionKeyOf, stringList, toggled } from "./format";
 import { headerMenuItems, optionsMenuItems, projectMenuItems, sessionMenuItems } from "./menus";
 import { clearSessionProgress, updateSessionProgress } from "./progress";
 import type { SessionProgress, SessionProgressMap } from "./progress";
@@ -115,12 +115,7 @@ export function createActions(deps: ActionsDeps): Actions {
     const json: any = res.json;
     const payload = json && typeof json === "object" && "data" in json ? json.data : json;
     const rawTitle = String((payload && payload.info && payload.info.title) || session.title || "session");
-    const name =
-      rawTitle
-        .replace(/[\\/:*?"<>|]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 60) || "session-" + session.id;
+    const name = sanitizeFileName(rawTitle) || sanitizeFileName("session-" + session.id) || "session";
     const saved = await services.workspace.SaveFileAsAsync(name + ".json", JSON.stringify(payload, null, 2));
     if (saved) services.toast.Success("Session exported", name + ".json");
   };
@@ -142,7 +137,7 @@ export function createActions(deps: ActionsDeps): Actions {
     }
     const server = session.serverId || "local";
     for (const tab of services.tabs.List()) {
-      if (tab && tab.sessionId === session.id && (tab.server === server || tab.server === "local")) {
+      if (tab && tab.sessionId === session.id && (tab.server || "local") === server) {
         services.tabs.Close(tab.id);
       }
     }

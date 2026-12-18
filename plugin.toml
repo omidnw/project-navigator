@@ -4,7 +4,7 @@ version = "1.0.0"
 contract = "1.22"
 description = "Project list in the sidebar with OpenCode project icons, expandable sessions, sort options, pinning, and context menus"
 entry = "src/index.ts"
-capabilities = ["server-write", "workspace-write"]
+capabilities = ["server-write", "workspace-write", "network", "process", "windows"]
 
 [[stores]]
 name = "projects-collapsed"
@@ -71,3 +71,6 @@ name = "project-status-style"
 
 [[stores]]
 name = "project-list-show-all"
+
+[[stores]]
+name = "update-state"

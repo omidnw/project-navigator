@@ -32,6 +32,25 @@ export interface RenderDeps {
 
 const present = (nodes: Array<UiNode | null | undefined>): UiNode[] => nodes.filter((node): node is UiNode => node != null);
 
+const PROJECTS_FALLBACK_WINDOW_HEIGHT = 620;
+const PROJECTS_VERTICAL_ALLOWANCE = 100;
+const PROJECTS_MIN_HEIGHT = 200;
+
+// The Projects section grows to its natural height like before, then scrolls as a whole (header
+// included) once it reaches the window limit. Host scroll containers have no viewport size prop,
+// so read the parent window height when the `windows` capability is available; when headless or
+// unavailable, the conservative 620 pt fallback keeps the whole section inside ordinary windows.
+function projectsSectionMaxHeight(services: Services): number {
+  let height = PROJECTS_FALLBACK_WINDOW_HEIGHT;
+  try {
+    const bounds = services.windows?.ParentBounds?.();
+    if (bounds && Number.isFinite(bounds.height) && bounds.height > 0) height = bounds.height;
+  } catch {
+    height = PROJECTS_FALLBACK_WINDOW_HEIGHT;
+  }
+  return Math.max(PROJECTS_MIN_HEIGHT, Math.floor(height - PROJECTS_VERTICAL_ALLOWANCE));
+}
+
 const dragGrip = (spec: { key: string; group: string; data: string; label: string; helpLabel: string }): UiNode =>
   ui.dragItem({ key: spec.key, group: spec.group, data: spec.data, label: spec.label }, [
     ui.row(
@@ -823,9 +842,27 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     if (openCodeActions === "above") bodyChildren.push(actionRows());
     bodyChildren.push(header);
     if (openCodeActions === "inside") bodyChildren.push(actionRows());
-    if (!collapsed) bodyChildren.push(ui.col({ key: "list", w: "full", maxH: 360, shrink: true, minH: 0, scrollY: true }, listChildren));
+    const showAllActive = showAllKeys.length > 0 || showAllProjects;
+    if (!collapsed) bodyChildren.push(ui.col({ key: "list", w: "full" }, listChildren));
     if (openCodeActions === "below") bodyChildren.push(actionRows());
 
-    return ui.col({ key: "project-sidebar", w: "full", gap: 1, pt: 2, pb: 4 }, bodyChildren);
+    const sectionKey = showAllActive
+      ? "project-sidebar-show-all:" + showAllKeys.join(",") + ":" + (showAllProjects ? "projects" : "sessions")
+      : "project-sidebar";
+    return ui.col(
+      {
+        key: sectionKey,
+        w: "full",
+        maxH: projectsSectionMaxHeight(services),
+        shrink: true,
+        minH: 0,
+        scrollY: true,
+        stickBottom: showAllActive,
+        gap: 1,
+        pt: 2,
+        pb: 4,
+      },
+      bodyChildren,
+    );
   })();
 }

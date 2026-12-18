@@ -28,6 +28,19 @@ export function initialOf(name: string): string {
   return (trimmed.charAt(0) || "?").toUpperCase();
 }
 
+/** A safe filename stem: no path separators, control characters, or leading/trailing dots. */
+export function sanitizeFileName(value: string, maxLength = 60): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\\/:*?"<>|]/g, " ")
+    .replace(/\.{2,}/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s.]+/, "")
+    .trim()
+    .slice(0, maxLength)
+    .replace(/[\s.]+$/, "");
+}
+
 /** A short relative time label ("now", "5m", "3h", "2d", ...). */
 export function timeAgo(updated: number | undefined, now: number): string {
   if (typeof updated !== "number" || !isFinite(updated) || updated <= 0) return "";

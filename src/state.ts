@@ -4,6 +4,12 @@ import type { HiddenMap } from "./sessions";
 
 /** Resolves the typed host services once for the window half. */
 export function createServices(ctx: WindowContext) {
+  let windows: WindowsService | null = null;
+  try {
+    windows = ctx.GetService("Windows");
+  } catch {
+    windows = null;
+  }
   return {
     sessions: ctx.GetService("Sessions"),
     tabs: ctx.GetService("Tabs"),
@@ -16,6 +22,7 @@ export function createServices(ctx: WindowContext) {
     system: ctx.GetService("System"),
     workspace: ctx.GetService("Workspace"),
     images: ctx.GetService("Images"),
+    windows,
   };
 }
 
@@ -47,6 +54,7 @@ export function createStores(ctx: WindowContext) {
     pinnedProjectSection: Store.Value<boolean>("pinned-project-section", false),
     projectStatusStyle: Store.Value<string>("project-status-style", "detailed"),
     projectListShowAll: Store.Value<boolean>("project-list-show-all", false),
+    updateState: Store.Value<import("./update").UpdateState>("update-state", {}),
   };
 }
 
