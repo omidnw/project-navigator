@@ -823,7 +823,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     if (openCodeActions === "above") bodyChildren.push(actionRows());
     bodyChildren.push(header);
     if (openCodeActions === "inside") bodyChildren.push(actionRows());
-    if (!collapsed) bodyChildren.push(ui.col({ key: "list", w: "full" }, listChildren));
+    if (!collapsed) bodyChildren.push(ui.col({ key: "list", w: "full", maxH: 360, shrink: true, minH: 0, scrollY: true }, listChildren));
     if (openCodeActions === "below") bodyChildren.push(actionRows());
 
     return ui.col({ key: "project-sidebar", w: "full", gap: 1, pt: 2, pb: 4 }, bodyChildren);

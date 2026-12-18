@@ -922,6 +922,7 @@ state["expanded-projects"] = [];
 tree = render();
 {
   const projectList = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "list");
+  check("projects list is a bounded vertical scroll box", projectList?.props?.scrollY === true && projectList.props.maxH === 360 && projectList.props.shrink === true && projectList.props.minH === 0, projectList && projectList.props);
   const sequence = projectList
     ? projectList.children
         .map((n) => {

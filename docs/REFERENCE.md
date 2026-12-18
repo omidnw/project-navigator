@@ -182,11 +182,13 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     Keshtkar** with clickable **LinkedIn** (`https://www.linkedin.com/in/omid-reza-keshtkar/`),
     **Website** (`https://omidrezakeshtkar.dev`), and **Feedback** email
     (`omidrezakeshtkar@outlook.com`, opens `mailto:`) links through the host's external opener.
-- **Expanded list size**: the Projects list no longer has a fixed 360 pt inner scroll box. When
-  expanded it takes the full sidebar width and its natural content height, showing all projects by
-  default and pushing the built-in actions/native list further down (use the Projects shown setting
-  to bound it). The host slot API does not expose the window/sidebar height, so the section cannot
-  stretch itself to fill exactly the leftover sidebar height; it grows with its content.
+- **Bounded scrolling list**: the Projects list is a 360 pt maximum-height vertical scroll box
+  (`scrollY: true`, `maxH: 360`, `shrink: true`, `minH: 0`). When content exceeds 360 pt — for
+  example with many expanded projects or sessions — wheel/trackpad scrolling moves the rows inside
+  the box while the header, native actions, and native session list below remain visible and
+  interactive. Short lists keep their natural height. The host slot API does not expose the
+  window/sidebar height, so the section cannot stretch itself to fill exactly the leftover sidebar
+  height.
 - **Collapse the whole list** by clicking the **Projects** title in the header (`projects-collapsed`
   store). The header carries the app's folder icon beside the title (matching the Projects name);
   while collapsed the sliders button hides (the settings button stays visible), and reopening
@@ -232,6 +234,11 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
 - `bun run typecheck` (`tsc --noEmit`, strict, using `@opencode/plugin/gui-experimental/tsconfig.json`
   for 2.6.4, contract 1.22) passes with no errors; the installed runtime folder matches the
   workspace copy.
+- Headless scroll check on 2.6.4 stable (`new-navigation-busy`, 1400×900, all six projects
+  expanded): the Projects list is capped at 360 pt and scrolls internally — wheel scrolling moved
+  lumen from y=99 to y=-111 and **Show 6 more** for kiln from y=529 to y=319 while the native
+  actions and first native tab stayed fixed at y=463 and y=594. Before the fix the tall list pushed
+  the native tabs to y=1007 (offscreen) and wheel scrolling did nothing.
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
   version `1.0.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
@@ -252,7 +259,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (212 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (213 checks) now also covers command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
   updates, `hostContractAtLeast` parsing, the settings tab bar and tab switching (Projects, Sessions,
   About) with the legacy stacked-card fallback, the OpenCode actions setting/select and rendered
@@ -316,7 +323,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   moved the project to the top, Expand sessions opened the project, header Hide projects collapsed
   the list, Delete opened the confirm dialog, Rename opened the prompt with the current title, and
   Export surfaced the expected "Server local is not connected" error toast in the fixture.
-- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 212/212
+- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 213/213
   checks: menu structure (session, project, header and List options with all submenus),
   PATCH/DELETE/export requests and options, export Save-As name and content, Copy actions,
   pin/mute/hide stores, hidden filtering and until-reply hiding, all-hidden recovery, project

@@ -117,7 +117,7 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/view.ts` | UI composition of the Projects header, project and session rows, finished-unread indicators before project names, status colors, hover action overlays (New session, Pin, drag grips), pinned-session section headings, project/session Show N more and session Show less buttons, limits and list sections. |
 | `icons/pin.svg`, `icons/sessions-stack.svg` | Plugin icons: the pushpin (`pin` is not built in) and the Home/sessions-stack glyph matching OpenCode's sidebar action. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (212 checks) covering menus, settings tabs, About links, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (213 checks) covering menus, settings tabs, About links, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `docs/REFERENCE.md` | Detailed behavior, settings, gestures, and the full verification history moved out of the README. |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
@@ -160,11 +160,13 @@ To try the workspace copy for one launch without installing:
 With the default **Header** placement the plugin fills the `sidebar.section` slot. The host renders
 that section at the top of the sidebar contents (in the Sidebar / Side-tabs layout), above the
 built-in **New session / Home / Search sessions / Automations** actions and above the built-in
-**Pinned / Recent / Running** sections. The list has no fixed inner height cap and grows with its
-content, so all projects are shown by default while the native list moves lower. With **Footer**
-placement it fills `sidebar.footer`, rendered below the native session list (the host caps that
-footer region at 240 pt with its own scroll). The plugin cannot measure the window/sidebar height
-through the plugin API, so it cannot stretch a section to fill the exact leftover sidebar height.
+**Pinned / Recent / Running** sections. The project list is a 360 pt maximum-height vertical scroll
+box (`maxH: 360`, `scrollY: true`), so tall expanded lists scroll in place while the native actions
+and session list below stay visible and usable. Short lists keep their natural height. With
+**Footer** placement it fills `sidebar.footer`, rendered below the native session list (the host
+caps that footer region at 240 pt with its own scroll). The plugin cannot measure the window/sidebar
+height through the plugin API, so it cannot stretch a section to fill the exact leftover sidebar
+height.
 
 In the Sidebar list layout the host draws the **New session / Home / Search sessions / Automations**
 actions inside the native `sidebar-list` region that follows `sidebar.section`; Unread/Recent/Running
@@ -193,9 +195,10 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   on session events.
 - Expanded, pinned, sort, settings and "Show more"/"Show less" state lives in this plugin's own
   stores, not in OpenCode's native pinned sessions.
-- The Projects section grows with its content instead of filling a measured leftover height (the
-  slot API exposes no window or sidebar size). Use **Projects shown** / **Sessions per project** in
-  Settings to keep the list compact; Footer placement is limited by the host's 240 pt footer slot.
+- The Projects list is bounded at 360 pt height with its own vertical scroll (the slot API exposes
+  no window or sidebar size, so it cannot fill the measured leftover height). Use **Projects shown**
+  / **Sessions per project** in Settings to keep the list compact; Footer placement is limited by
+  the host's 240 pt footer slot.
 - Finished/unread tracking is in-memory for the plugin's lifetime: it observes working (`busy`) →
   finished (`idle`/`error`) transitions and clears a session's marker when it becomes the routed
   session or is opened from the plugin; the plugin API does not expose host read/unread marks, so
@@ -224,9 +227,10 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 ## Verification
 
 - `bun run typecheck` passes.
-- `bun test` passes **212/212** checks, including contract 1.21 compatibility.
+- `bun test` passes **213/213** checks, including contract 1.21 compatibility.
 - Headless checks on OpenCode 2.6.4 stable and Dev cover commands and native menus, compact
-  settings tabs, OpenCode action placement, limits, and session **Show more** / **Show less**.
+  settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, and the
+  bounded Projects scroll box while the native actions and session list stay reachable below.
 
 Full headless evidence, harness coverage, and historical matrix live in
 [Verification details](docs/REFERENCE.md#verification).
