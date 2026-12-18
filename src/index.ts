@@ -1,0 +1,62 @@
+// Project sidebar: a project list for the OpenCode Desktop sidebar that matches the app's own
+// sidebar rows. Each project shows the icon OpenCode picks for it, clicking reveals its sessions,
+// the header sorts or collapses the list, projects and sessions can be pinned, and right-click
+// menus mirror the app's session and project actions.
+
+import plugin from "@opencode/plugin";
+import { createActions } from "./actions";
+import { placementOrDefault } from "./constants";
+import { registerContributions } from "./contributions";
+import { registerSettings } from "./settings";
+import { createServices, createStores } from "./state";
+import { renderSidebar } from "./view";
+
+export default plugin.defineWindow((ctx) => {
+  const services = createServices(ctx);
+  const stores = createStores(ctx);
+
+  const platform = String(services.app.Platform || "");
+  const revealLabel =
+    platform === "macos" ? "Reveal in Finder" : platform === "windows" ? "Show in Explorer" : "Reveal in File Manager";
+
+  const changed = ctx.CreateSignal<[]>();
+  let disposed = false;
+  ctx.Disposing.Connect(() => {
+    disposed = true;
+  });
+
+  services.sessions.Changed.Connect(() => changed.Fire());
+  services.sessions.RoutedChanged.Connect(() => changed.Fire());
+  services.tabs.Changed.Connect(() => changed.Fire());
+  if (typeof services.app.RouteChanged?.Connect === "function") {
+    services.app.RouteChanged.Connect(() => changed.Fire());
+  }
+
+  // Keep relative times fresh and re-read /api/project once a minute without a session event.
+  const minuteTick = () => {
+    if (disposed) return;
+    changed.Fire();
+    task.delay(60, minuteTick);
+  };
+  task.delay(60, minuteTick);
+
+  const actions = createActions({ services, stores, changed, revealLabel });
+  registerContributions(ctx, String(plugin.contract || ""), actions);
+  registerSettings(ctx, stores);
+
+  let projectsSlot: Contribution | null = null;
+  let attachedPlacement: string | null = null;
+  const attachSlot = () => {
+    const placement = placementOrDefault(stores.placement.Get());
+    if (projectsSlot && attachedPlacement === placement) return;
+    if (projectsSlot) projectsSlot.Withdraw();
+    attachedPlacement = placement;
+    projectsSlot = ctx.AddSlot({
+      id: "projects",
+      at: placement === "footer" ? "sidebar.footer" : "sidebar.section",
+      render: (view) => renderSidebar(view, { services, stores, actions, changed }),
+    });
+  };
+  stores.placement.Changed.Connect(() => attachSlot());
+  attachSlot();
+});

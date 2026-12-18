@@ -1,0 +1,73 @@
+id = "project-sidebar"
+name = "Project sidebar"
+version = "1.0.0"
+contract = "1.22"
+description = "Project list in the sidebar with OpenCode project icons, expandable sessions, sort options, pinning, and context menus"
+entry = "src/index.ts"
+capabilities = ["server-write", "workspace-write"]
+
+[[stores]]
+name = "projects-collapsed"
+
+[[stores]]
+name = "expanded-projects"
+
+[[stores]]
+name = "pinned-projects"
+
+[[stores]]
+name = "sort-mode"
+
+[[stores]]
+name = "show-all-projects"
+
+[[stores]]
+name = "pinned-sessions"
+
+[[stores]]
+name = "muted-sessions"
+
+[[stores]]
+name = "hidden-sessions"
+
+[[stores]]
+name = "group-by"
+
+[[stores]]
+name = "show-time"
+
+[[stores]]
+name = "row-actions"
+
+[[stores]]
+name = "hide-action"
+
+[[stores]]
+name = "placement"
+
+[[stores]]
+name = "opencode-actions"
+
+[[stores]]
+name = "project-limit"
+
+[[stores]]
+name = "session-limit"
+
+[[stores]]
+name = "project-drag-handles"
+
+[[stores]]
+name = "session-drag-handles"
+
+[[stores]]
+name = "pinned-session-section"
+
+[[stores]]
+name = "pinned-project-section"
+
+[[stores]]
+name = "project-status-style"
+
+[[stores]]
+name = "project-list-show-all"

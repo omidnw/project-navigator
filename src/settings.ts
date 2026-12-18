@@ -1,0 +1,460 @@
+// Plugin settings: the dedicated Project sidebar page in Settings and the header settings modal.
+
+import ui from "@opencode/ui";
+import { openCodeActionsOrDefault, placementOrDefault, projectStatusStyleOrDefault } from "./constants";
+import type { Stores } from "./state";
+
+export const SETTINGS_DIALOG_ID = "settings";
+
+const PLACEMENT_OPTIONS: UiSelectOption[] = [
+  { value: "header", label: "Header (top of sidebar)" },
+  { value: "footer", label: "Footer (below native session list)" },
+];
+
+const PRESET_LIMITS: readonly number[] = [3, 6, 9, 12, 15];
+
+interface LimitTools {
+  prompt(options: {
+    title: string;
+    initial: string;
+    placeholder: string;
+    confirmLabel: string;
+    cancelLabel: string;
+  }): Promise<string | null>;
+  error(title: string, description: string): void;
+}
+
+function limitValue(raw: unknown, fallback: string): string {
+  if (raw === "all") return "all";
+  const text = String(raw ?? "").trim();
+  if (/^\d+$/.test(text)) {
+    const n = Number(text);
+    if (Number.isInteger(n) && n > 0) return String(n);
+  }
+  return fallback;
+}
+
+function limitOptions(noun: string): UiSelectOption[] {
+  return [
+    ...PRESET_LIMITS.map((n) => ({ value: String(n), label: n + " " + noun })),
+    { value: "all", label: "All " + noun },
+  ];
+}
+
+async function customLimit(tools: LimitTools, current: string, noun: string): Promise<string | null> {
+  const entered = await tools.prompt({
+    title: "Custom " + noun + " shown",
+    initial: /^\d+$/.test(current) ? current : "3",
+    placeholder: "Whole number",
+    confirmLabel: "Use value",
+    cancelLabel: "Cancel",
+  });
+  if (entered == null) return null;
+  const text = String(entered).trim();
+  const n = /^\d+$/.test(text) ? Number(text) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > 999) {
+    tools.error("Invalid number", "Enter a whole number between 1 and 999.");
+    return null;
+  }
+  return String(n);
+}
+
+const PROJECT_STATUS_OPTIONS: UiSelectOption[] = [
+  { value: "detailed", label: "Detailed (2-3 dots)" },
+  { value: "compact", label: "Compact (1 dot)" },
+  { value: "off", label: "Off" },
+];
+
+const OPENCODE_ACTIONS_OPTIONS: UiSelectOption[] = [
+  { value: "off", label: "Off" },
+  { value: "inside", label: "Inside Projects" },
+  { value: "below", label: "Below Projects" },
+  { value: "above", label: "Above Projects" },
+];
+
+const ABOUT_AUTHOR = "Omid Reza Keshtkar";
+const ABOUT_LINKEDIN = "https://www.linkedin.com/in/omid-reza-keshtkar/";
+const ABOUT_WEBSITE = "https://omidrezakeshtkar.dev";
+const ABOUT_EMAIL = "omidrezakeshtkar@outlook.com";
+
+const TEXTS = {
+  placement: {
+    title: "Sidebar position",
+    description: "Header or footer placement.",
+  },
+  opencodeActions: {
+    title: "OpenCode actions",
+    description: "New session, Home, Search, Automations in the plugin.",
+  },
+  projectLimit: {
+    title: "Projects shown",
+    description: "How many projects the list shows.",
+  },
+  projectDragHandles: {
+    title: "Project drag handles",
+    description: "Show grip on pinned project rows.",
+  },
+  pinnedProjectSection: {
+    title: "Pinned projects section",
+    description: "Pinned and Projects headings.",
+  },
+  projectStatus: {
+    title: "Project status style",
+    description: "Finished session marker style.",
+  },
+  sessionLimit: {
+    title: "Sessions per project",
+    description: "Sessions shown before Show more.",
+  },
+  pinnedSessionSection: {
+    title: "Pinned sessions section",
+    description: "Pinned and Sessions headings.",
+  },
+  sessionDragHandles: {
+    title: "Session drag handles",
+    description: "Show grip on pinned session rows.",
+  },
+};
+
+const optionValue = (raw: unknown, options: UiSelectOption[], fallback: string): string =>
+  options.some((option) => option.value === raw) ? (raw as string) : fallback;
+
+function placementControl(view: View, key: string, stores: Stores): UiNode {
+  const value = optionValue(stores.placement.Get(), PLACEMENT_OPTIONS, "header");
+  return ui.select({
+    key,
+    value: placementOrDefault(value),
+    options: PLACEMENT_OPTIONS,
+    onChange: view.Handler((event) => {
+      stores.placement.Set(optionValue(event.value, PLACEMENT_OPTIONS, "header"));
+    }),
+  });
+}
+
+function limitControl(
+  view: View,
+  key: string,
+  stores: Stores,
+  kind: "project" | "session",
+  tools: LimitTools,
+): UiNode {
+  const fallback = kind === "project" ? "all" : "3";
+  const raw = kind === "project" ? stores.projectLimit.Get() : stores.sessionLimit.Get();
+  const current = limitValue(raw, fallback);
+  const noun = kind === "project" ? "projects" : "sessions";
+  const options = limitOptions(noun);
+  const apply = (next: string): void => {
+    if (kind === "project") {
+      stores.projectLimit.Set(next);
+      stores.projectListShowAll.Set(false);
+    } else {
+      stores.sessionLimit.Set(next);
+      stores.showAll.Set([]);
+    }
+  };
+  return ui.row({ key: key + "-row", gap: 4, align: "center" }, [
+    ui.select({
+      key,
+      value: current,
+      placeholder: current + " " + noun,
+      options,
+      onChange: view.Handler(async (event) => {
+        const picked = String(event.value ?? "");
+        if (picked === "all" || options.some((option) => option.value === picked)) {
+          apply(picked);
+        } else {
+          apply(fallback);
+        }
+      }),
+    }),
+    ui.button({
+      key: key + "-custom",
+      text: "Custom",
+      variant: "ghost",
+      size: "small",
+      label: "Custom " + noun + " shown",
+      help: "Custom " + noun + " shown",
+      onPress: view.Handler(async () => {
+        const custom = await customLimit(tools, current, noun);
+        if (custom != null) apply(custom);
+      }),
+    }),
+  ]);
+}
+
+function projectStatusStyleControl(view: View, key: string, stores: Stores): UiNode {
+  const value = projectStatusStyleOrDefault(stores.projectStatusStyle.Get());
+  return ui.select({
+    key,
+    value,
+    options: PROJECT_STATUS_OPTIONS,
+    onChange: view.Handler((event) => {
+      stores.projectStatusStyle.Set(optionValue(event.value, PROJECT_STATUS_OPTIONS, "detailed"));
+    }),
+  });
+}
+
+function openCodeActionsControl(view: View, key: string, stores: Stores): UiNode {
+  const value = openCodeActionsOrDefault(stores.opencodeActions.Get());
+  return ui.select({
+    key,
+    value,
+    options: OPENCODE_ACTIONS_OPTIONS,
+    onChange: view.Handler((event) => {
+      stores.opencodeActions.Set(optionValue(event.value, OPENCODE_ACTIONS_OPTIONS, "off"));
+    }),
+  });
+}
+
+
+
+function booleanControl(view: View, key: string, label: string, checked: boolean, onChange: (checked: boolean) => void): UiNode {
+  return ui.switch({
+    key,
+    label,
+    checked,
+    onChange: view.Handler((event) => {
+      onChange(event.checked === true);
+    }),
+  });
+}
+
+function projectSettingsRows(view: View, stores: Stores, prefix: string, tools: LimitTools): UiNode[] {
+  return [
+    ui.settingsRow(
+      { id: prefix + "-placement", ...TEXTS.placement },
+      placementControl(view, prefix + "-placement-control", stores),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-project-limit", ...TEXTS.projectLimit },
+      limitControl(view, prefix + "-project-limit-control", stores, "project", tools),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-project-drag-handles", ...TEXTS.projectDragHandles },
+      booleanControl(
+        view,
+        prefix + "-project-drag-handles-control",
+        TEXTS.projectDragHandles.title,
+        stores.projectDragHandles.Get() !== false,
+        (checked) => stores.projectDragHandles.Set(checked),
+      ),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-pinned-project-section", ...TEXTS.pinnedProjectSection },
+      booleanControl(
+        view,
+        prefix + "-pinned-project-section-control",
+        TEXTS.pinnedProjectSection.title,
+        stores.pinnedProjectSection.Get() === true,
+        (checked) => stores.pinnedProjectSection.Set(checked),
+      ),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-project-status-style", ...TEXTS.projectStatus },
+      projectStatusStyleControl(view, prefix + "-project-status-style-control", stores),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-opencode-actions", ...TEXTS.opencodeActions },
+      openCodeActionsControl(view, prefix + "-opencode-actions-control", stores),
+    ),
+  ];
+}
+
+function sessionSettingsRows(view: View, stores: Stores, prefix: string, tools: LimitTools): UiNode[] {
+  return [
+    ui.settingsRow(
+      { id: prefix + "-session-limit", ...TEXTS.sessionLimit },
+      limitControl(view, prefix + "-session-limit-control", stores, "session", tools),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-pinned-session-section", ...TEXTS.pinnedSessionSection },
+      booleanControl(
+        view,
+        prefix + "-pinned-session-section-control",
+        TEXTS.pinnedSessionSection.title,
+        stores.pinnedSessionSection.Get() === true,
+        (checked) => stores.pinnedSessionSection.Set(checked),
+      ),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-session-drag-handles", ...TEXTS.sessionDragHandles },
+      booleanControl(
+        view,
+        prefix + "-session-drag-handles-control",
+        TEXTS.sessionDragHandles.title,
+        stores.sessionDragHandles.Get() !== false,
+        (checked) => stores.sessionDragHandles.Set(checked),
+      ),
+    ),
+  ];
+}
+
+function aboutList(view: View, key: string, openLink: (event: UiEvent) => void, titled = true): UiNode {
+  const line = (k: string, label: string, value: string, href: string): UiNode =>
+    ui.rich(
+      [
+        label + ": ",
+        { text: value, href, underline: true, color: "text-interactive" },
+      ],
+      { key: k, size: 12, color: "text-weak", wrap: true, selectable: true, onLink: view.Handler(openLink) },
+    );
+  return ui.settingsList(titled ? { key, title: "About" } : { key }, [
+    ui.col({ key: key + "-content", w: "full", py: 14, gap: 6 }, [
+      ui.text(ABOUT_AUTHOR, { key: key + "-name", size: 13, weight: "semibold", color: "text-strong" }),
+      line(key + "-linkedin", "LinkedIn", ABOUT_LINKEDIN, ABOUT_LINKEDIN),
+      line(key + "-website", "Website", ABOUT_WEBSITE, ABOUT_WEBSITE),
+      line(key + "-email", "Feedback", ABOUT_EMAIL, "mailto:" + ABOUT_EMAIL),
+    ]),
+  ]);
+}
+
+type SettingsTab = "projects" | "sessions" | "about";
+
+function settingsTabValue(raw: unknown): SettingsTab {
+  return raw === "sessions" || raw === "about" ? raw : "projects";
+}
+
+const SETTINGS_TABS: UiTabItem[] = [
+  { id: "projects", label: "Projects", icon: "folder" },
+  { id: "sessions", label: "Sessions", icon: "speech-bubble" },
+  { id: "about", label: "About", icon: "info" },
+];
+
+/** Registers the header settings modal and the dedicated Settings page. */
+export function registerSettings(ctx: WindowContext, stores: Stores): void {
+  const Dialog = ctx.GetService("Dialog");
+  const Toast = ctx.GetService("Toast");
+  const System = ctx.GetService("System");
+  const Store = ctx.GetService("Store");
+  const settingsTab = Store.Memory<string>("settings-tab", "projects");
+  const openLink = (event: UiEvent): void => {
+    const href = String(event.href || "");
+    if (href && typeof System.OpenExternal === "function") System.OpenExternal(href);
+  };
+  const limitTools: LimitTools = {
+    prompt: (options) => Dialog.PromptAsync(options),
+    error: (title, description) => Toast.Error(title, description),
+  };
+  ctx.AddDialog({
+    id: SETTINGS_DIALOG_ID,
+    title: "Project sidebar settings",
+    size: "normal",
+    render: (view) => {
+      const tabbed = typeof ui.tabs === "function";
+      const activeTab = tabbed ? settingsTabValue(settingsTab.Get()) : "projects";
+      const version = [
+        stores.placement.Version(),
+        stores.projectLimit.Version(),
+        stores.projectDragHandles.Version(),
+        stores.pinnedProjectSection.Version(),
+        stores.projectStatusStyle.Version(),
+        stores.opencodeActions.Version(),
+        stores.sessionLimit.Version(),
+        stores.pinnedSessionSection.Version(),
+        stores.sessionDragHandles.Version(),
+        settingsTab.Version(),
+      ].join(":");
+      return view.Memo("project-sidebar-settings-dialog", version, () => {
+        const projectsCard = (titled: boolean): UiNode =>
+          ui.settingsList(
+            titled ? { key: "project-sidebar-settings-projects", title: "Projects" } : { key: "project-sidebar-settings-projects" },
+            projectSettingsRows(view, stores, "project-sidebar-dialog", limitTools),
+          );
+        const sessionsCard = (titled: boolean): UiNode =>
+          ui.settingsList(
+            titled ? { key: "project-sidebar-settings-sessions", title: "Sessions" } : { key: "project-sidebar-settings-sessions" },
+            sessionSettingsRows(view, stores, "project-sidebar-dialog", limitTools),
+          );
+        const aboutCard = (titled: boolean): UiNode =>
+          aboutList(view, "project-sidebar-settings-about", openLink, titled);
+
+        const content: UiNode[] = [];
+        if (tabbed) {
+          content.push(
+            ui.tabs({
+              key: "project-sidebar-settings-tabs",
+              items: SETTINGS_TABS,
+              value: activeTab,
+              variant: "pill",
+              size: "small",
+              onChange: view.Handler((event) => {
+                settingsTab.Set(settingsTabValue(event.value));
+              }),
+            }),
+            activeTab === "projects"
+              ? projectsCard(false)
+              : activeTab === "sessions"
+                ? sessionsCard(false)
+                : aboutCard(false),
+          );
+        } else {
+          content.push(projectsCard(true), sessionsCard(true), aboutCard(true));
+        }
+
+        return ui.col({ key: "project-sidebar-settings-dialog", w: "full", shrink: true, minH: 0, pb: 16 }, [
+          ui.dialogHeader({
+            key: "project-sidebar-settings-header",
+            title: "Project sidebar settings",
+            description: "Projects list, hover actions, and how project sessions are shown.",
+            wrapTitle: false,
+          }),
+          ui.col({ key: "project-sidebar-settings-body", w: "full", px: 16, pt: tabbed ? 8 : 4, gap: tabbed ? 12 : 16 }, content),
+        ]);
+      });
+    },
+  });
+
+  ctx.AddSettingsPage({
+    id: "project-sidebar",
+    title: "Project sidebar",
+    description: "Projects list, hover actions, and how project sessions are shown",
+    icon: "sidebar",
+    entries: [
+      { id: "project-sidebar-page-placement", ...TEXTS.placement, keywords: "sidebar position header footer placement" },
+      { id: "project-sidebar-page-project-limit", ...TEXTS.projectLimit, keywords: "projects count limit shown rows" },
+      {
+        id: "project-sidebar-page-project-drag-handles",
+        ...TEXTS.projectDragHandles,
+        keywords: "drag grip handle hide show project pinned reorder",
+      },
+      {
+        id: "project-sidebar-page-pinned-project-section",
+        ...TEXTS.pinnedProjectSection,
+        keywords: "pinned section heading separate projects top",
+      },
+      {
+        id: "project-sidebar-page-project-status-style",
+        ...TEXTS.projectStatus,
+        keywords: "finished completed unread status dots project name color mode compact off",
+      },
+      {
+        id: "project-sidebar-page-opencode-actions",
+        ...TEXTS.opencodeActions,
+        keywords: "opencode actions new session home search automations sidebar buttons above below off",
+      },
+      { id: "project-sidebar-page-session-limit", ...TEXTS.sessionLimit, keywords: "sessions count limit shown rows" },
+      {
+        id: "project-sidebar-page-pinned-session-section",
+        ...TEXTS.pinnedSessionSection,
+        keywords: "pinned section heading separate sessions top",
+      },
+      {
+        id: "project-sidebar-page-session-drag-handles",
+        ...TEXTS.sessionDragHandles,
+        keywords: "drag grip handle hide show session pinned reorder",
+      },
+    ],
+    render: (view) =>
+      ui.col({ key: "project-sidebar-settings-page", w: "full", gap: 16 }, [
+        ui.settingsList(
+          { key: "project-sidebar-page-projects", title: "Projects" },
+          projectSettingsRows(view, stores, "project-sidebar-page", limitTools),
+        ),
+        ui.settingsList(
+          { key: "project-sidebar-page-sessions", title: "Sessions" },
+          sessionSettingsRows(view, stores, "project-sidebar-page", limitTools),
+        ),
+        aboutList(view, "project-sidebar-page-about", openLink),
+      ]),
+  });
+}

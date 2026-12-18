@@ -1,0 +1,53 @@
+// Host services and persisted stores used by the plugin.
+
+import type { HiddenMap } from "./sessions";
+
+/** Resolves the typed host services once for the window half. */
+export function createServices(ctx: WindowContext) {
+  return {
+    sessions: ctx.GetService("Sessions"),
+    tabs: ctx.GetService("Tabs"),
+    server: ctx.GetService("Server"),
+    menu: ctx.GetService("Menu"),
+    commands: ctx.GetService("Commands"),
+    app: ctx.GetService("App"),
+    dialog: ctx.GetService("Dialog"),
+    toast: ctx.GetService("Toast"),
+    system: ctx.GetService("System"),
+    workspace: ctx.GetService("Workspace"),
+    images: ctx.GetService("Images"),
+  };
+}
+
+export type Services = ReturnType<typeof createServices>;
+
+/** Opens the plugin's persisted values (names are declared under [[stores]] in plugin.toml). */
+export function createStores(ctx: WindowContext) {
+  const Store = ctx.GetService("Store");
+  return {
+    projectsCollapsed: Store.Value<boolean>("projects-collapsed", false),
+    expanded: Store.Value<string[]>("expanded-projects", []),
+    pinned: Store.Value<string[]>("pinned-projects", []),
+    sortMode: Store.Value<string>("sort-mode", "running"),
+    showAll: Store.Value<string[]>("show-all-projects", []),
+    pinnedSessions: Store.Value<string[]>("pinned-sessions", []),
+    mutedSessions: Store.Value<string[]>("muted-sessions", []),
+    hidden: Store.Value<HiddenMap>("hidden-sessions", {}),
+    groupBy: Store.Value<string>("group-by", "none"),
+    showTime: Store.Value<boolean>("show-time", true),
+    rowActions: Store.Value<string[]>("row-actions", ["pin"]),
+    hideAction: Store.Value<string>("hide-action", "off"),
+    placement: Store.Value<string>("placement", "header"),
+    opencodeActions: Store.Value<string>("opencode-actions", "off"),
+    projectLimit: Store.Value<string>("project-limit", "all"),
+    sessionLimit: Store.Value<string>("session-limit", "3"),
+    projectDragHandles: Store.Value<boolean>("project-drag-handles", true),
+    sessionDragHandles: Store.Value<boolean>("session-drag-handles", true),
+    pinnedSessionSection: Store.Value<boolean>("pinned-session-section", false),
+    pinnedProjectSection: Store.Value<boolean>("pinned-project-section", false),
+    projectStatusStyle: Store.Value<string>("project-status-style", "detailed"),
+    projectListShowAll: Store.Value<boolean>("project-list-show-all", false),
+  };
+}
+
+export type Stores = ReturnType<typeof createStores>;

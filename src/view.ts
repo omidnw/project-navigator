@@ -1,0 +1,808 @@
+// UI composition for the sidebar's Projects section.
+
+import ui from "@opencode/ui";
+import {
+  DOT_FILL,
+  GROUP_BUCKET_LABEL,
+  GROUP_BUCKET_ORDER,
+  HIDE_ACTION_LABEL,
+  SESSION_LIMIT,
+  STATUS_LABEL,
+  TILE_IMAGE,
+  groupByOrDefault,
+  hideActionOrDefault,
+  openCodeActionsOrDefault,
+  parseShownLimit,
+  projectStatusStyleOrDefault,
+  sortModeOrDefault,
+} from "./constants";
+import { initialOf, plainObject, sessionKeyOf, stringList, timeAgo } from "./format";
+import { applyProject, projectInfos } from "./projects";
+import { groupSessions, hiddenCount, projectBucket, sortProjects, statusOf, updatedOf, visibleSessions } from "./sessions";
+import type { HiddenMap, ProjectGroup } from "./sessions";
+import type { Actions } from "./actions";
+import type { Services, Stores } from "./state";
+
+export interface RenderDeps {
+  services: Services;
+  stores: Stores;
+  actions: Actions;
+  changed: ScriptSignal<[]>;
+}
+
+const present = (nodes: Array<UiNode | null | undefined>): UiNode[] => nodes.filter((node): node is UiNode => node != null);
+
+const dragGrip = (spec: { key: string; group: string; data: string; label: string; helpLabel: string }): UiNode =>
+  ui.dragItem({ key: spec.key, group: spec.group, data: spec.data, label: spec.label }, [
+    ui.row(
+      {
+        key: "grip",
+        role: "button",
+        label: spec.helpLabel,
+        help: "Drag to reorder",
+        w: 18,
+        h: 24,
+        align: "center",
+        justify: "center",
+        radius: 4,
+        hover: "surface-press",
+        hoverTransition: "instant",
+      },
+      [ui.icon("chevron-grabber-vertical", { key: "icon", size: 12, color: "text-faint" })],
+    ),
+  ]);
+
+const sessionSectionHeading = (key: string, groupKey: string, title: string, count: number): UiNode =>
+  ui.row(
+    { key: "session-section:" + key + ":" + groupKey, w: "full", h: 24, pl: 8, pr: 8, gap: 4, align: "center" },
+    [
+      ui.text(title, { key: "label", size: 12, weight: "medium", color: "text-muted", tracking: 0.2, grow: 1 }),
+      ui.text(String(count), { key: "count", size: 11, color: "text-faint", tabular: true }),
+    ],
+  );
+
+const projectSectionHeading = (key: string, title: string, count: number): UiNode =>
+  ui.row(
+    { key: "project-section:" + key, w: "full", h: 24, pl: 8, pr: 8, gap: 4, align: "center" },
+    [
+      ui.text(title, { key: "label", size: 12, weight: "medium", color: "text-muted", tracking: 0.2, grow: 1 }),
+      ui.text(String(count), { key: "count", size: 11, color: "text-faint", tabular: true }),
+    ],
+  );
+
+const projectTile = (group: ProjectGroup, images: Services["images"]): UiNode => {
+  const letter = (key: string): UiNode =>
+    ui.box({ key, w: 18, h: 18, radius: 5, fill: group.tile, center: true, shrink: false }, [
+      ui.text(initialOf(group.name), { key: "letter", size: 10, weight: "semibold", color: "avatar-text", noWrap: true }),
+    ]);
+  if (!group.image) return letter("tile");
+  return ui.image(TILE_IMAGE, { key: "tile", image: images.Load(group.image) }, letter("letter-tile"));
+};
+
+const openCodeActionRow = (
+  view: View,
+  key: string,
+  label: string,
+  icon: IconName,
+  active: boolean,
+  onPress: () => void,
+): UiNode =>
+  ui.frame(
+    {
+      key,
+      direction: "row",
+      role: "button",
+      label,
+      w: "full",
+      h: 28,
+      pl: 8,
+      pr: 8,
+      gap: 8,
+      align: "center",
+      radius: 6,
+      hover: "surface-hover",
+      press: "surface-press",
+      hoverTransition: "instant",
+      selected: active,
+      onPress: view.Handler(() => onPress()),
+    },
+    [
+      ui.icon(icon, { key: "icon", size: 16, color: active ? "text-chrome" : "text-faint" }),
+      ui.text(label, {
+        key: "label",
+        size: 13,
+        weight: 440,
+        color: active ? "text-chrome" : "text-faint",
+        grow: 1,
+        minW: 0,
+        noWrap: true,
+        truncate: true,
+      }),
+    ],
+  );
+
+export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
+  const { services, stores, actions, changed } = deps;
+
+  const rawSessions = services.sessions.List({ server: "*" });
+  const rawTopLevel = (Array.isArray(rawSessions) ? rawSessions : []).filter((session) => session && !session.parentId);
+  if (rawTopLevel.length === 0) return null;
+
+  const hiddenMap = plainObject(stores.hidden.Get()) as HiddenMap;
+  const mutedKeys = stringList(stores.mutedSessions.Get());
+  const pinnedSessionKeys = stringList(stores.pinnedSessions.Get());
+  const rowActions = stringList(stores.rowActions.Get());
+  const hideAction = hideActionOrDefault(stores.hideAction.Get());
+  const groupBy = groupByOrDefault(stores.groupBy.Get());
+  const showTime = stores.showTime.Get() !== false;
+  const projectLimit = parseShownLimit(stores.projectLimit.Get(), null);
+  const showAllProjects = stores.projectListShowAll.Get() === true;
+  const sessionLimit = parseShownLimit(stores.sessionLimit.Get(), SESSION_LIMIT);
+  const projectDragHandles = stores.projectDragHandles.Get() !== false;
+  const sessionDragHandles = stores.sessionDragHandles.Get() !== false;
+  const pinnedSessionSection = stores.pinnedSessionSection.Get() === true;
+  const pinnedProjectSection = stores.pinnedProjectSection.Get() === true;
+  const projectStatusStyle = projectStatusStyleOrDefault(stores.projectStatusStyle.Get());
+  const openCodeActions = openCodeActionsOrDefault(stores.opencodeActions.Get());
+  const routeKind = typeof services.app.Route === "function" ? services.app.Route()?.kind || "" : "";
+  const renderNow = Date.now();
+  const hiddenAmount = hiddenCount(rawSessions, hiddenMap, renderNow);
+  const all = groupSessions(visibleSessions(rawSessions, hiddenMap, renderNow), mutedKeys, pinnedSessionKeys);
+  actions.syncSessionProgress(rawTopLevel, services.sessions.Routed());
+
+  const baseVersion = [
+    changed.Version(),
+    stores.projectsCollapsed.Version(),
+    stores.expanded.Version(),
+    stores.pinned.Version(),
+    stores.sortMode.Version(),
+    stores.showAll.Version(),
+    stores.pinnedSessions.Version(),
+    stores.mutedSessions.Version(),
+    stores.hidden.Version(),
+    stores.groupBy.Version(),
+    stores.showTime.Version(),
+    stores.rowActions.Version(),
+    stores.hideAction.Version(),
+    stores.projectLimit.Version(),
+    stores.projectListShowAll.Version(),
+    stores.sessionLimit.Version(),
+    stores.projectDragHandles.Version(),
+    stores.sessionDragHandles.Version(),
+    stores.pinnedSessionSection.Version(),
+    stores.pinnedProjectSection.Version(),
+    stores.projectStatusStyle.Version(),
+    stores.opencodeActions.Version(),
+  ].join(":");
+  const infos = projectInfos(services.server, all, baseVersion);
+
+  // Rebuild on every surface render: host drop zones register while the tree is built and are
+  // pruned when a render skips them, so this subtree must not be wrapped in view.Memo.
+  return (() => {
+    const routed = services.sessions.Routed();
+    for (const group of all) {
+      const entry = infos.get(group.key);
+      applyProject(group, entry ? entry.info : null);
+    }
+
+    const expandedKeys = stringList(stores.expanded.Get());
+    const pinnedKeys = stringList(stores.pinned.Get());
+    const sort = sortModeOrDefault(stores.sortMode.Get());
+    const showAllKeys = stringList(stores.showAll.Get());
+    const now = Date.now();
+    const allProjects = sortProjects(all, pinnedKeys, sort);
+    const projects =
+      projectLimit == null || showAllProjects ? allProjects : allProjects.slice(0, projectLimit);
+    const hiddenProjectAmount = allProjects.length - projects.length;
+
+    const collapsed = stores.projectsCollapsed.Get() === true;
+    const headerChildren: UiNode[] = [
+      ui.frame(
+        {
+          key: "toggle",
+          direction: "row",
+          role: "button",
+          label: collapsed ? "Show projects" : "Hide projects",
+          grow: 1,
+          minW: 0,
+          h: 28,
+          pl: 8,
+          pr: 4,
+          gap: 8,
+          align: "center",
+          radius: 6,
+          hover: "surface-hover",
+          press: "surface-press",
+          hoverTransition: "instant",
+          onContextMenu: view.Handler((event) => {
+            void actions.openHeaderMenu(event);
+          }),
+          onPress: view.Handler(() => actions.toggleProjectsCollapsed()),
+        },
+        [
+          ui.icon("folder", { key: "icon", size: 16, color: "text-faint" }),
+          ui.text("Projects", { key: "label", size: 12, weight: "medium", color: "text-muted", tracking: 0.2, grow: 1 }),
+        ],
+      ),
+    ];
+    headerChildren.push(
+      ui.iconButton({
+        key: "project-sidebar-settings",
+        icon: "settings-gear",
+        variant: "ghost-muted",
+        size: "small",
+        label: "Project sidebar settings",
+        help: "Project sidebar settings",
+        onPress: view.Handler(() => {
+          actions.openSettingsDialog();
+        }),
+      }),
+    );
+    if (!collapsed) {
+      headerChildren.push(
+        ui.iconButton({
+          key: "project-sidebar-sort",
+          icon: "sliders",
+          variant: "ghost-muted",
+          size: "small",
+          label: "List options",
+          help: "List options",
+          onPress: view.Handler(() => {
+            void actions.openOptionsMenu();
+          }),
+        }),
+      );
+    }
+    const header = ui.row({ key: "header", w: "full", h: 28, pl: 0, pr: 4, gap: 2, align: "center" }, headerChildren);
+
+    const projectEntry = (group: ProjectGroup): UiNode => {
+      const isOpen = expandedKeys.includes(group.key);
+      const isPinned = pinnedKeys.includes(group.key);
+      const full = showAllKeys.includes(group.key);
+
+      const finishedUnreadSessions = group.sessions.filter((session) => {
+        if (mutedKeys.includes(sessionKeyOf(session))) return false;
+        return actions.sessionProgress(session)?.finishedUnread === true;
+      });
+      const finishedUnreadCount = finishedUnreadSessions.length;
+      const finishedErrorCount = finishedUnreadSessions.filter(
+        (session) => actions.sessionProgress(session)?.finishedWithError === true,
+      ).length;
+      const finishedDots: UiNode[] = [];
+      if (finishedUnreadCount > 0 && projectStatusStyle !== "off") {
+        const finishedHelp =
+          finishedUnreadCount + " finished session" + (finishedUnreadCount === 1 ? "" : "s");
+        const unreadHelp =
+          finishedUnreadCount + " unread finished session" + (finishedUnreadCount === 1 ? "" : "s");
+        const errorHelp =
+          finishedErrorCount + " finished with error" + (finishedErrorCount === 1 ? "" : "s");
+        if (projectStatusStyle === "compact") {
+          const failed = finishedErrorCount > 0;
+          finishedDots.push(
+            ui.box({
+              key: failed ? "finished-error" : "finished",
+              w: 6,
+              h: 6,
+              radius: 3,
+              fill: failed ? DOT_FILL.error : DOT_FILL.finished,
+              help: failed ? errorHelp : unreadHelp,
+            }),
+          );
+        } else {
+          finishedDots.push(
+            ui.box({ key: "finished", w: 6, h: 6, radius: 3, fill: DOT_FILL.finished, help: finishedHelp }),
+            ui.box({ key: "unread", w: 6, h: 6, radius: 3, fill: "accent", help: unreadHelp }),
+          );
+          if (finishedErrorCount > 0) {
+            finishedDots.push(
+              ui.box({ key: "finished-error", w: 6, h: 6, radius: 3, fill: DOT_FILL.error, help: errorHelp }),
+            );
+          }
+        }
+      }
+      const remainingErrors = group.errors - (projectStatusStyle !== "off" ? finishedErrorCount : 0);
+
+      const dots: UiNode[] = [];
+      if (group.needs > 0) {
+        dots.push(ui.box({ key: "needs", w: 6, h: 6, radius: 3, fill: DOT_FILL.needs, help: group.needs + " needing input" }));
+      }
+      if (group.busy > 0) {
+        dots.push(ui.box({ key: "busy", w: 6, h: 6, radius: 3, fill: DOT_FILL.busy, help: group.busy + " working" }));
+      }
+      if (remainingErrors > 0) {
+        dots.push(ui.box({ key: "error", w: 6, h: 6, radius: 3, fill: DOT_FILL.error, help: remainingErrors + " failed" }));
+      }
+
+      const statusNote =
+        (group.needs > 0 ? ", needs input" : group.busy > 0 ? ", working" : "") +
+        (finishedUnreadCount > 0
+          ? ", " + finishedUnreadCount + " finished unread session" + (finishedUnreadCount === 1 ? "" : "s")
+          : "");
+      const pinProps: UiIconButtonProps = {
+        key: "pin:" + group.key,
+        icon: "pin",
+        variant: "ghost-muted",
+        size: "small",
+        label: (isPinned ? "Unpin " : "Pin ") + group.name,
+        help: isPinned ? "Unpin project" : "Pin project",
+        pressed: isPinned,
+        onPress: view.Handler(() => actions.togglePinProject(group)),
+      };
+      if (isPinned) pinProps.color = "accent";
+      const projectHoverKey = "project:" + group.key;
+      const projectHovered = actions.rowHovered(projectHoverKey);
+      const projectOverlayWidth = 56 + (isPinned && projectDragHandles ? 22 : 0);
+
+      const projectRow = ui.row(
+        {
+          key: "project:" + group.key,
+          w: "full",
+          h: 28,
+          pl: 6,
+          pr: 2,
+          gap: 2,
+          align: "center",
+          radius: 6,
+          hoverGroup: true,
+          hover: "surface-hover",
+          hoverTransition: "instant",
+          onHover: view.Handler((event) => {
+            actions.setRowHovered(projectHoverKey, event.entered === true);
+          }),
+        },
+        present([
+          ui.frame(
+            {
+              key: "main",
+              direction: "row",
+              role: "button",
+              label: group.name + ", " + group.sessions.length + " sessions" + statusNote,
+              grow: 1,
+              minW: 0,
+              h: 28,
+              pl: 2,
+              pr: 4,
+              gap: 8,
+              align: "center",
+              radius: 6,
+              press: "surface-press",
+              onContextMenu: view.Handler((event) => {
+                void actions.openProjectMenu(group, event);
+              }),
+              onPress: view.Handler(() => actions.toggleProject(group)),
+            },
+            present([
+              projectTile(group, services.images),
+              finishedDots.length > 0
+                ? ui.row({ key: "finished-status", gap: 3, align: "center" }, finishedDots)
+                : null,
+              ui.text(group.name, {
+                key: "name",
+                size: 13,
+                weight: "medium",
+                color: "text-chrome",
+                grow: 1,
+                minW: 0,
+                noWrap: true,
+                truncate: true,
+              }),
+              dots.length > 0
+                ? ui.row({ key: "dots", gap: 3, align: "center", opacity: projectHovered ? 0 : 1 }, dots)
+                : null,
+            ]),
+          ),
+          ui.row(
+            {
+              key: "pin-overlay",
+              pin: { right: 2, top: 1, bottom: 1 },
+              revealOnHover: true,
+              align: "center",
+              justify: "center",
+              gap: 4,
+              radius: 5,
+              fill: "surface-hover",
+              pl: 2,
+              pr: 2,
+            },
+            present([
+              ui.iconButton({
+                key: "new-session:" + group.key,
+                icon: "new-session",
+                variant: "ghost-muted",
+                size: "small",
+                label: "New session in " + group.name,
+                help: "New session",
+                disabled: !group.directory,
+                onPress: view.Handler(() => actions.newSessionProject(group)),
+              }),
+              isPinned && projectDragHandles
+                ? dragGrip({
+                    key: "drag-project:" + group.key,
+                    group: "project-sidebar:pinned-projects",
+                    data: group.key,
+                    label: group.name,
+                    helpLabel: "Drag " + group.name + " to reorder pinned projects",
+                  })
+                : null,
+              ui.iconButton(pinProps),
+            ]),
+          ),
+          projectHovered
+            ? ui.box({ key: "hover-gutter", w: projectOverlayWidth, h: 28, shrink: false })
+            : null,
+        ]),
+      );
+
+      const projectRowNode = isPinned
+        ? ui.dropZone(
+            {
+              key: "drop-project:" + group.key,
+              group: "project-sidebar:pinned-projects",
+              w: "full",
+              onDrop: view.Handler((event) => {
+                if (event.data) actions.reorderPinnedProject(event.data, group.key, event.placement || "before");
+              }),
+            },
+            [projectRow],
+          )
+        : projectRow;
+
+      const children: UiNode[] = [projectRowNode];
+      if (isOpen) {
+        const visible = full || sessionLimit == null ? group.sessions : group.sessions.slice(0, sessionLimit);
+        const visiblePinnedCount = pinnedSessionSection
+          ? visible.filter((session) => pinnedSessionKeys.includes(sessionKeyOf(session))).length
+          : 0;
+        const visibleOtherCount = visible.length - visiblePinnedCount;
+        let pinnedHeadingShown = false;
+        let otherHeadingShown = false;
+        for (const session of visible) {
+          const sessionKeyValue = sessionKeyOf(session);
+          const muted = mutedKeys.includes(sessionKeyValue);
+          const pinnedSession = pinnedSessionKeys.includes(sessionKeyValue);
+          if (pinnedSessionSection && visiblePinnedCount > 0) {
+            if (pinnedSession && !pinnedHeadingShown) {
+              children.push(sessionSectionHeading("pinned", group.key, "Pinned", visiblePinnedCount));
+              pinnedHeadingShown = true;
+            } else if (!pinnedSession && !otherHeadingShown) {
+              children.push(sessionSectionHeading("sessions", group.key, "Sessions", visibleOtherCount));
+              otherHeadingShown = true;
+            }
+          }
+          const rowHovered = actions.rowHovered(sessionKeyValue);
+          const progress = actions.sessionProgress(session);
+          const finishedUnread = !muted && progress?.finishedUnread === true;
+          const finishedWithError = finishedUnread && progress?.finishedWithError === true;
+          const status = muted ? "idle" : statusOf(session);
+          const dotState = finishedUnread ? (finishedWithError ? "error" : "finished") : status;
+          const isRouted = routed != null && routed.id === session.id && (routed.serverId || "local") === group.server;
+          const ago = showTime ? timeAgo(updatedOf(session), now) : "";
+          const title = session.title || "Untitled session";
+          const rowLabel =
+            title +
+            ", " +
+            STATUS_LABEL[dotState] +
+            (pinnedSession ? ", pinned" : "") +
+            (muted ? ", muted" : "") +
+            (isRouted ? ", open" : "");
+
+          const quickActions: UiNode[] = [];
+          if (rowActions.includes("pin")) {
+            const quickPin: UiIconButtonProps = {
+              key: "quick-pin:" + session.id,
+              icon: "pin",
+              variant: "ghost-muted",
+              size: "small",
+              label: (pinnedSession ? "Unpin " : "Pin ") + title,
+              help: pinnedSession ? "Unpin session" : "Pin session",
+              pressed: pinnedSession,
+              onPress: view.Handler(() => actions.togglePinSession(session)),
+            };
+            if (pinnedSession) quickPin.color = "accent";
+            quickActions.push(ui.iconButton(quickPin));
+          }
+          if (rowActions.includes("hide") && hideAction !== "off") {
+            quickActions.push(
+              ui.iconButton({
+                key: "quick-hide:" + session.id,
+                icon: "outline-eye-slash",
+                variant: "ghost-muted",
+                size: "small",
+                label: "Hide session",
+                help: hideAction === "ask" ? "Hide…" : "Hide — " + HIDE_ACTION_LABEL[hideAction],
+                onPress: view.Handler(() => {
+                  void actions.quickHide(session, "quick-hide:" + session.id);
+                }),
+              }),
+            );
+          }
+
+          const hoverActions: UiNode[] = [];
+          if (pinnedSession && sessionDragHandles) {
+            hoverActions.push(
+              dragGrip({
+                key: "drag-session:" + session.id,
+                group: "project-sidebar:pinned-sessions",
+                data: sessionKeyValue,
+                label: title,
+                helpLabel: "Drag " + title + " to reorder pinned sessions",
+              }),
+            );
+          }
+          hoverActions.push(...quickActions);
+          const hasHoverActions = hoverActions.length > 0;
+
+          const sessionRowNode = ui.row(
+            {
+              key: "session:" + session.id,
+              w: "full",
+              h: 28,
+              pl: 0,
+              pr: 0,
+              gap: 4,
+              align: "center",
+              radius: 6,
+              hoverGroup: true,
+              hover: "surface-hover",
+              hoverTransition: "instant",
+              onHover: view.Handler((event) => {
+                actions.setRowHovered(sessionKeyValue, event.entered === true);
+              }),
+            },
+            present([
+              ui.frame(
+                {
+                  key: "main",
+                  direction: "row",
+                  role: "button",
+                  label: rowLabel,
+                  grow: 1,
+                  minW: 0,
+                  h: 28,
+                  pl: 8,
+                  pr: 8,
+                  gap: 6,
+                  align: "center",
+                  radius: 6,
+                  press: "surface-press",
+                  selected: isRouted,
+                  onContextMenu: view.Handler((event) => {
+                    void actions.openSessionMenu(session, event);
+                  }),
+                  onPress: view.Handler(() => actions.openSession(session)),
+                },
+                present([
+                  ui.box({ key: "dot", w: 6, h: 6, radius: 3, fill: DOT_FILL[dotState], shrink: false }),
+                  ui.text(title, {
+                    key: "title",
+                    size: 13,
+                    color: isRouted ? "text-strong" : dotState === "idle" ? "text-base" : "text-chrome",
+                    grow: 1,
+                    minW: 0,
+                    noWrap: true,
+                    truncate: true,
+                  }),
+                  pinnedSession
+                    ? ui.icon("pin", {
+                        key: "pin",
+                        size: 12,
+                        color: "accent",
+                        opacity: rowHovered && hasHoverActions ? 0 : 1,
+                      })
+                    : null,
+                  ago
+                    ? ui.text(ago, {
+                        key: "ago",
+                        size: 11,
+                        color: "text-faint",
+                        tabular: true,
+                        noWrap: true,
+                        opacity: rowHovered && hasHoverActions ? 0 : 1,
+                      })
+                    : null,
+                ]),
+              ),
+              hasHoverActions
+                ? ui.row(
+                    {
+                      key: "quick",
+                      pin: { right: 4, top: 1, bottom: 1 },
+                      gap: 4,
+                      align: "center",
+                      justify: "center",
+                      radius: 5,
+                      fill: "surface-hover",
+                      revealOnHover: true,
+                    },
+                    hoverActions,
+                  )
+                : null,
+            ]),
+          );
+
+          if (pinnedSession) {
+            children.push(
+              ui.dropZone(
+                {
+                  key: "drop-session:" + session.id,
+                  group: "project-sidebar:pinned-sessions",
+                  w: "full",
+                  onDrop: view.Handler((event) => {
+                    if (event.data) actions.reorderPinnedSession(event.data, sessionKeyValue, event.placement || "before");
+                  }),
+                },
+                [sessionRowNode],
+              ),
+            );
+          } else {
+            children.push(sessionRowNode);
+          }
+        }
+        const remaining = group.sessions.length - visible.length;
+        if (remaining > 0) {
+          children.push(
+            ui.row(
+              {
+                key: "more:" + group.key,
+                role: "button",
+                label: "Show " + remaining + " more sessions in " + group.name,
+                h: 26,
+                w: "full",
+                pl: 8,
+                pr: 8,
+                gap: 6,
+                align: "center",
+                radius: 6,
+                hover: "surface-hover",
+                press: "surface-press",
+                hoverTransition: "instant",
+                onPress: view.Handler(() => actions.toggleShowAll(group)),
+              },
+              [ui.text("Show " + remaining + " more", { size: 12, color: "text-weak" })],
+            ),
+          );
+        }
+      }
+      return ui.col({ key: "group:" + group.key, w: "full", gap: 1 }, children);
+    };
+
+    const projectNodes: UiNode[] = [];
+    const pushProject = (group: ProjectGroup): void => {
+      projectNodes.push(projectEntry(group));
+    };
+    const renderProjects = (entries: ProjectGroup[]): void => {
+      if (groupBy === "status") {
+        for (const bucket of GROUP_BUCKET_ORDER) {
+          const bucketProjects = entries.filter((group) => projectBucket(group) === bucket);
+          if (bucketProjects.length === 0) continue;
+          projectNodes.push(
+            ui.row({ key: "bucket:" + bucket, w: "full", h: 24, pl: 8, pr: 8, gap: 4, align: "center" }, [
+              ui.text(GROUP_BUCKET_LABEL[bucket], {
+                key: "label",
+                size: 12,
+                weight: "medium",
+                color: "text-muted",
+                tracking: 0.2,
+                grow: 1,
+              }),
+              ui.text(String(bucketProjects.length), { key: "count", size: 11, color: "text-faint", tabular: true }),
+            ]),
+          );
+          for (const group of bucketProjects) pushProject(group);
+        }
+      } else {
+        for (const group of entries) pushProject(group);
+      }
+    };
+    const visiblePinnedProjects = pinnedProjectSection
+      ? projects.filter((group) => pinnedKeys.includes(group.key))
+      : [];
+    const visibleOtherProjects = pinnedProjectSection
+      ? projects.filter((group) => !pinnedKeys.includes(group.key))
+      : projects;
+    if (pinnedProjectSection && visiblePinnedProjects.length > 0) {
+      projectNodes.push(projectSectionHeading("pinned", "Pinned", visiblePinnedProjects.length));
+      for (const group of visiblePinnedProjects) pushProject(group);
+      if (visibleOtherProjects.length > 0) {
+        projectNodes.push(projectSectionHeading("projects", "Projects", visibleOtherProjects.length));
+        renderProjects(visibleOtherProjects);
+      }
+    } else {
+      renderProjects(projects);
+    }
+
+    if (hiddenProjectAmount > 0) {
+      projectNodes.push(
+        ui.row(
+          {
+            key: "projects-more",
+            role: "button",
+            label: "Show " + hiddenProjectAmount + " more project" + (hiddenProjectAmount === 1 ? "" : "s"),
+            h: 28,
+            w: "full",
+            pl: 8,
+            pr: 8,
+            gap: 6,
+            align: "center",
+            radius: 6,
+            hover: "surface-hover",
+            press: "surface-press",
+            hoverTransition: "instant",
+            onPress: view.Handler(() => actions.toggleProjectListShowAll()),
+          },
+          [
+            ui.text("Show " + hiddenProjectAmount + " more", {
+              key: "label",
+              size: 12,
+              color: "text-weak",
+            }),
+          ],
+        ),
+      );
+    }
+
+    const listChildren: UiNode[] =
+      projectNodes.length > 0
+        ? projectNodes
+        : [
+            ui.row(
+              {
+                key: "all-hidden",
+                role: "button",
+                label: "Show " + hiddenAmount + " hidden sessions",
+                h: 28,
+                w: "full",
+                pl: 8,
+                pr: 8,
+                gap: 6,
+                align: "center",
+                radius: 6,
+                hover: "surface-hover",
+                press: "surface-press",
+                hoverTransition: "instant",
+                onPress: view.Handler(() => actions.showAllHidden()),
+              },
+              [
+                ui.text("Show " + hiddenAmount + " hidden session" + (hiddenAmount === 1 ? "" : "s"), {
+                  size: 12,
+                  color: "text-weak",
+                }),
+              ],
+            ),
+          ];
+
+    const actionRows = (): UiNode =>
+      ui.col(
+        {
+          key: "opencode-actions",
+          w: "full",
+          gap: 3,
+          mt: openCodeActions === "inside" ? 4 : openCodeActions === "below" ? 6 : 0,
+          mb: openCodeActions === "inside" ? 4 : openCodeActions === "above" ? 6 : 0,
+        },
+        [
+          openCodeActionRow(view, "opencode-new-session", "New session", "new-session", false, () =>
+            actions.openNewSession(),
+          ),
+          openCodeActionRow(view, "opencode-home", "Home", "sessions-stack", routeKind === "home", () =>
+            actions.openHome(),
+          ),
+          openCodeActionRow(view, "opencode-search", "Search sessions", "magnifying-glass", false, () =>
+            actions.openSessionSearch(),
+          ),
+          openCodeActionRow(view, "opencode-automations", "Automations", "clock", routeKind === "automations", () =>
+            actions.toggleAutomations(),
+          ),
+        ],
+      );
+
+    const bodyChildren: UiNode[] = [];
+    if (openCodeActions === "above") bodyChildren.push(actionRows());
+    bodyChildren.push(header);
+    if (openCodeActions === "inside") bodyChildren.push(actionRows());
+    if (!collapsed) bodyChildren.push(ui.col({ key: "list", w: "full" }, listChildren));
+    if (openCodeActions === "below") bodyChildren.push(actionRows());
+
+    return ui.col({ key: "project-sidebar", w: "full", gap: 1, pt: 2, pb: 4 }, bodyChildren);
+  })();
+}

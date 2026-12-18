@@ -1,0 +1,1050 @@
+import { test, mock } from "bun:test";
+
+const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], dialogs: [], commandsRun: [], external: [] };
+let nextPick = null, nextPrompt = null, nextConfirm = false;
+let routeKind = "session";
+let menuSpec = null;
+const state = {};
+
+const ui = {
+  box: (props, children) => ({ kind: "box", props, children: children || [] }),
+  row: (props, children) => ({ kind: "row", props, children: children || [] }),
+  col: (props, children) => ({ kind: "col", props, children: children || [] }),
+  frame: (props, children) => ({ kind: "frame", props, children: children || [] }),
+  text: (content, props) => ({ kind: "text", content, props: props || {} }),
+  icon: (name, props) => ({ kind: "icon", name, props: props || {} }),
+  iconButton: (props) => ({ kind: "iconButton", props }),
+  button: (props) => ({ kind: "button", props }),
+  image: (style, props, fallback) => ({ kind: "image", props: { ...style, ...props }, fallback }),
+  select: (props) => ({ kind: "select", props }),
+  switch: (props) => ({ kind: "switch", props }),
+  dragItem: (props, children) => ({ kind: "dragItem", props, children: children || [] }),
+  dropZone: (props, children) => ({ kind: "dropZone", props, children: children || [] }),
+  settingsRow: (props, control) => ({ kind: "settingsRow", props, control }),
+  settingsList: (props, rows) => ({ kind: "settingsList", props, rows: rows || [] }),
+  dialogHeader: (props) => ({ kind: "dialogHeader", props }),
+  rich: (items, props) => ({ kind: "rich", items, props: props || {} }),
+  tabs: (props) => ({ kind: "tabs", props }),
+};
+mock.module("@opencode/plugin", () => ({ default: { contract: "1.22", defineWindow: (setup) => ({ setup }) } }));
+mock.module("@opencode/ui", () => ({ default: ui }));
+
+const sessions = [
+  { id: "s1", serverId: "local", projectId: "p1", directory: "/w/alpha", title: "Fix bug", status: "idle", updated: 1000, messagesVersion: 3 },
+  { id: "s2", serverId: "local", projectId: "p1", directory: "/w/alpha", title: "Second", status: "busy", updated: 2000, messagesVersion: 1 },
+  { id: "s3", serverId: "local", projectId: "p2", directory: "/w/beta", title: "Beta task", status: "idle", updated: 500, messagesVersion: 0 },
+];
+globalThis.task = { delay() {} };
+
+let slot = null;
+let routedSession = null;
+const slots = [];
+const settings = [];
+const settingsPages = [];
+const dialogs = [];
+const commands = [];
+const pluginMenus = [];
+const storeListeners = new Map();
+const ctx = {
+  GetService(name) {
+    if (name === "Sessions") return { List: () => sessions, Routed: () => routedSession, Changed: { Connect() {} }, RoutedChanged: { Connect() {} } };
+    if (name === "Tabs") return {
+      Changed: { Connect() {} },
+      Open: (spec) => { calls.tabOpens.push(spec); return "tab-new"; },
+      List: () => [{ id: "tab1", sessionId: "s1", server: "local" }, { id: "tab2", sessionId: "s3", server: "local" }],
+      Close: (id) => { calls.tabCloses.push(id); },
+    };
+    if (name === "Store") {
+      const makeStore = (k, d) => {
+        if (!storeListeners.has(k)) storeListeners.set(k, []);
+        return {
+          Get: () => (k in state ? state[k] : d),
+          Set: (v) => {
+            const prev = k in state ? state[k] : d;
+            state[k] = v;
+            if (JSON.stringify(prev) !== JSON.stringify(v)) for (const cb of storeListeners.get(k).slice()) cb(v);
+          },
+          Version: () => 0,
+          Changed: { Connect: (cb) => { storeListeners.get(k).push(cb); return { Disconnect() {} }; } },
+        };
+      };
+      return { Value: makeStore, Memory: makeStore };
+    }
+    if (name === "Menu") return { OpenAsync: async (spec) => { menuSpec = spec; return nextPick; } };
+    if (name === "Server") return {
+      EncodeUri: (t) => encodeURIComponent(t),
+      Resource: () => ({ generation: 1, json: [] }),
+      RequestAsync: async (method, path, body, options) => {
+        calls.requests.push({ method, path, body, options });
+        return { ok: true, status: 200, json: { data: { info: { title: "Fix bug" }, messages: [] } } };
+      },
+    };
+    if (name === "Images") return { Load: (s) => "img:" + s };
+    if (name === "App") return {
+      Platform: "macos",
+      Route: () => ({ kind: routeKind }),
+      RouteChanged: { Connect() {} },
+    };
+    if (name === "Commands") return {
+      Run: (id) => { calls.commandsRun.push(id); return true; },
+    };
+    if (name === "Dialog") return {
+      Open: (id) => { calls.dialogs.push(id); },
+      Close: () => {},
+      IsOpen: (id) => calls.dialogs[calls.dialogs.length - 1] === id,
+      AnyOpen: () => calls.dialogs.length > 0,
+      PromptAsync: async (opts) => { calls.prompt = opts; return nextPrompt; },
+      ConfirmAsync: async (opts) => { calls.confirm = opts; return nextConfirm; },
+    };
+    if (name === "Toast") return {
+      Error: (t, d) => { calls.toasts.push(["error", t, d]); },
+      Success: (t, d) => { calls.toasts.push(["success", t, d]); },
+    };
+    if (name === "System") return {
+      CopyText: (t) => { calls.copies.push(t); },
+      Reveal: (p) => { calls.reveals.push(p); },
+      OpenExternal: (url) => { calls.external.push(url); },
+    };
+    if (name === "Workspace") return { SaveFileAsAsync: async (name, content) => { calls.saves.push({ name, content }); return true; } };
+    throw new Error("service " + name);
+  },
+  CreateSignal: () => ({ Fire() {}, Version: () => 0 }),
+  Disposing: { Connect() {} },
+  AddSlot(spec) {
+    const contribution = { spec, withdrawn: false, Withdraw() { this.withdrawn = true; } };
+    slots.push(contribution);
+    if (!contribution.withdrawn) slot = spec;
+    return contribution;
+  },
+  AddSetting(spec) { settings.push(spec); return { Withdraw() {}, Refresh() {} }; },
+  AddSettingsPage(spec) { settingsPages.push(spec); return { Withdraw() {}, Refresh() {} }; },
+  AddDialog(spec) { dialogs.push(spec); return { Withdraw() {}, Refresh() {} }; },
+  AddCommand(spec) { commands.push(spec); return { Withdraw() {}, Refresh() {} }; },
+  AddMenuItem(spec) { pluginMenus.push(spec); return { Withdraw() {}, Refresh() {} }; },
+};
+
+const mod = await import("../src/index.ts");
+mod.default.setup(ctx);
+const view = { dark: true, reducedMotion: true, Memo: (k, v, b) => b(), Handler: (f) => f };
+const render = () => slot.render(view, { server: "local" });
+const walk = (node, out = []) => { if (!node) return out; out.push(node); for (const c of node.children || []) walk(c, out); if (node.fallback) walk(node.fallback, out); return out; };
+const findFrame = (tree, keyPrefix) => walk(tree).find((n) => n.kind === "frame" && n.props && typeof n.props.key === "string" && n.props.key.startsWith(keyPrefix));
+const sessionRow = (tree, id) => walk(tree).find((n) => n.kind === "row" && n.props && n.props.key === "session:" + id);
+const sessionFrame = (tree, id) => { const row = sessionRow(tree, id); return row ? walk(row).find((n) => n.kind === "frame" && n.props && n.props.key === "main") : undefined; };
+const iconButton = (tree, key) => walk(tree).find((n) => n.kind === "iconButton" && n.props && n.props.key === key);
+const selectIn = (control) => control && (control.kind === "select" ? control : walk(control).find((n) => n.kind === "select"));
+const customIn = (control) => walk(control).find((n) => n.kind === "button" && /-custom$/.test(n.props?.key || ""));
+const nodesIn = (controls) => controls.flatMap((control) => walk(control));
+
+
+const results = [];
+const check = (name, cond, extra) => { results.push((cond ? "PASS " : "FAIL ") + name + (cond ? "" : " :: " + JSON.stringify(extra))); };
+
+state["expanded-projects"] = ["local::p1"];
+let tree = render();
+check("session row context frame", !!sessionFrame(tree, "s1")?.props.onContextMenu);
+check("project main context frame", !!findFrame(tree, "main")?.props.onContextMenu);
+check("header toggle context frame", !!findFrame(tree, "toggle")?.props.onContextMenu);
+{
+  const toggle = findFrame(tree, "toggle");
+  const icon = walk(toggle).find((n) => n.kind === "icon" && n.props && n.props.key === "icon");
+  const label = walk(toggle).find((n) => n.kind === "text" && n.props && n.props.key === "label");
+  check("Projects header icon/text spacing matches native rows", toggle.props.gap === 8 && !!icon && icon.props.size === 16 && !!label && label.props.grow === 1, { gap: toggle.props.gap, icon: icon && icon.props, label: label && label.props });
+}
+{
+  const headerRow = walk(tree).find((n) => n.kind === "row" && n.props && n.props.key === "header");
+  const headerKeys = headerRow ? headerRow.children.map((n) => n.props && n.props.key) : [];
+  check("header hides selected sort label", !walk(tree).some((n) => n.kind === "text" && n.props && n.props.key === "sort-label"));
+  check("header puts settings left of rightmost options", JSON.stringify(headerKeys) === JSON.stringify(["toggle", "project-sidebar-settings", "project-sidebar-sort"]), headerKeys);
+}
+const sessionHandler = sessionFrame(tree, "s1").props.onContextMenu;
+const projectHandler = findFrame(tree, "main").props.onContextMenu;
+const headerHandler = findFrame(tree, "toggle").props.onContextMenu;
+
+const wait = () => new Promise((resolve) => setTimeout(resolve, 0));
+const fire = async (handler, event) => { const result = handler(event); if (result && typeof result.then === "function") await result; await wait(); await wait(); };
+const openSessionMenu = async () => { nextPick = null; await fire(sessionHandler, { x: 100, y: 150 }); return menuSpec; };
+let m = await openSessionMenu();
+check("session menu titles", JSON.stringify(m.items.map((i) => i.title || i.kind)) === JSON.stringify(["Rename", "Copy", "Export…", "separator", "Pin", "Mute", "Hide", "separator", "Delete…"]), m.items.map((i) => i.title || i.kind));
+check("session menu coords", m.x === 100 && m.y === 150, m);
+check("copy submenu", JSON.stringify(m.items[1].children.map((i) => i.title)) === JSON.stringify(["Session ID", "Session title", "Project ID"]), m.items[1]);
+check("hide submenu", JSON.stringify(m.items[6].children.map((i) => i.title)) === JSON.stringify(["For 1 hour", "For 4 hours", "For 1 day", "For 1 week", "Until reply", "Forever"]), m.items[6]);
+check("delete danger", m.items[8].danger === true, m.items[8]);
+
+nextPrompt = "Renamed title"; nextPick = "rename"; await fire(sessionHandler, { x: 100, y: 150 });
+const patch = calls.requests[0];
+check("rename prompt", calls.prompt.initial === "Fix bug" && calls.prompt.title === "Rename session", calls.prompt);
+check("rename PATCH", patch && patch.method === "PATCH" && patch.path === "/api/session/s1" && JSON.stringify(patch.body) === JSON.stringify({ title: "Renamed title" }) && patch.options.server === "local", patch);
+for (const pick of ["copy:id", "copy:title", "copy:project"]) { nextPick = pick; await fire(sessionHandler, { x: 100, y: 150 }); }
+check("copy actions", JSON.stringify(calls.copies) === JSON.stringify(["s1", "Fix bug", "p1"]), calls.copies);
+
+nextPick = "export"; await fire(sessionHandler, { x: 100, y: 150 });
+const expReq = calls.requests[calls.requests.length - 1];
+check("export GET", expReq.method === "GET" && expReq.path === "/api/experimental/session/s1/export", expReq);
+check("export save", calls.saves.length === 1 && calls.saves[0].name === "Fix bug.json" && calls.saves[0].content.includes("messages"), calls.saves);
+check("export toast", calls.toasts.some((t) => t[0] === "success" && t[1] === "Session exported"), calls.toasts);
+
+nextPick = "pin"; await fire(sessionHandler, { x: 100, y: 150 });
+check("pin store", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s1"]), state["pinned-sessions"]);
+tree = render();
+check("pinned session icon", walk(tree).some((n) => n.kind === "icon" && n.props.key === "pin"));
+nextPick = "mute"; await fire(sessionHandler, { x: 100, y: 150 });
+check("mute store", JSON.stringify(state["muted-sessions"]) === JSON.stringify(["local::s1"]), state["muted-sessions"]);
+tree = render();
+{
+  const s1 = sessionFrame(tree, "s1");
+  const dot = walk(s1).find((n) => n.kind === "box" && n.props.key === "dot");
+  check("muted dot quiet", dot && dot.props.fill === "border-strong", dot && dot.props);
+  const order = walk(tree).filter((n) => n.kind === "row" && n.props && typeof n.props.key === "string" && n.props.key.startsWith("session:")).map((n) => n.props.key);
+  check("pinned sorts first", order[0] === "session:s1", order);
+}
+nextPick = "mute"; await fire(sessionHandler, { x: 100, y: 150 });
+nextPick = "hide:1h"; await fire(sessionHandler, { x: 100, y: 150 });
+const hidden = state["hidden-sessions"] || {};
+check("hidden store", typeof hidden["local::s1"]?.until === "number" && hidden["local::s1"].until > Date.now(), hidden);
+tree = render();
+check("hidden session removed", !sessionFrame(tree, "s1") && !!sessionFrame(tree, "s2"));
+
+nextPick = "hide:reply"; await fire(sessionHandler, { x: 100, y: 150 });
+check("hide until reply recorded", state["hidden-sessions"]["local::s1"].replyVersion === 3, state["hidden-sessions"]);
+tree = render();
+check("until reply still hidden", !sessionFrame(tree, "s1"));
+
+state["hidden-sessions"] = { "local::s1": { forever: true }, "local::s2": { forever: true }, "local::s3": { forever: true } };
+tree = render();
+check("all hidden keeps header + recovery row", !!findFrame(tree, "toggle") && walk(tree).some((n) => n.kind === "row" && n.props.key === "all-hidden"));
+walk(tree).find((n) => n.kind === "row" && n.props.key === "all-hidden").props.onPress({});
+check("show hidden clears store", Object.keys(state["hidden-sessions"]).length === 0, state["hidden-sessions"]);
+
+state["expanded-projects"] = [];
+nextPick = null; await fire(projectHandler, { x: 120, y: 160 });
+const ptitles = menuSpec.items.map((i) => i.title || i.kind);
+check("project menu titles", JSON.stringify(ptitles) === JSON.stringify(["New session", "separator", "Pin project", "Expand sessions", "separator", "Copy path", "Copy name", "Copy project ID", "Reveal in Finder"]), ptitles);
+for (const pick of ["copy-path", "copy-name", "copy-id", "reveal", "new-session", "pin"]) { nextPick = pick; await fire(projectHandler, { x: 120, y: 160 }); }
+state["expanded-projects"] = ["local::p1"];
+nextPick = "toggle"; await fire(projectHandler, { x: 120, y: 160 });
+check("project copy actions", calls.copies.slice(-3).join(",") === "/w/alpha,alpha,p1", calls.copies);
+check("project reveal", calls.reveals[0] === "/w/alpha", calls.reveals);
+check("project new session", calls.tabOpens.some((t) => t.directory === "/w/alpha" && t.server === "local"), calls.tabOpens);
+check("project pin toggle", (state["pinned-projects"] || []).includes("local::p1"), state["pinned-projects"]);
+check("project expand toggle", !(state["expanded-projects"] || []).includes("local::p1"), state["expanded-projects"]);
+
+nextPick = null; await fire(headerHandler, { x: 60, y: 84 });
+check("header menu titles", JSON.stringify(menuSpec.items.map((i) => i.title || i.kind)) === JSON.stringify(["Hide projects", "separator", "Show 0 hidden sessions"]), menuSpec.items);
+
+
+// --- Native-style List options menu ---------------------------------------------------------
+state["expanded-projects"] = ["local::p1"];
+tree = render();
+const sliders = iconButton(tree, "project-sidebar-sort");
+check("sliders button exists", !!sliders && !!sliders.props.onPress);
+nextPick = null;
+sliders.props.onPress();
+await wait();
+check("options menu opens anchored", menuSpec && menuSpec.anchorKey === "project-sidebar-sort" && menuSpec.label === "List options", menuSpec);
+check("options menu uses default below-right anchor like other menus", menuSpec && menuSpec.align == null && menuSpec.side == null, menuSpec);
+const optLabels = menuSpec.items.map((i) => i.title || i.kind);
+check("options menu titles", JSON.stringify(optLabels) === JSON.stringify(["Sort", "Group by", "Show on row", "Actions"]), optLabels);
+check("sort submenu", JSON.stringify(menuSpec.items[0].children.map((i) => [i.title, i.checked])) === JSON.stringify([["Running first", true], ["Recent activity", false], ["Name (A-Z)", false]]), menuSpec.items[0]);
+check("group submenu", JSON.stringify(menuSpec.items[1].children.map((i) => [i.title, i.checked])) === JSON.stringify([["Don't group", true], ["Status", false]]), menuSpec.items[1]);
+check("show submenu", JSON.stringify(menuSpec.items[2].children.map((i) => [i.title, i.checked])) === JSON.stringify([["Time", true]]), menuSpec.items[2]);
+check("actions submenu", JSON.stringify(menuSpec.items[3].children.map((i) => i.title)) === JSON.stringify(["Pin", "Hide"]), menuSpec.items[3]);
+check("pin action checked by default", menuSpec.items[3].children[0].checked === true, menuSpec.items[3].children[0]);
+check("hide action submenu", JSON.stringify(menuSpec.items[3].children[1].children.map((i) => i.title || i.kind)) === JSON.stringify(["Off", "separator", "For 1 hour", "For 4 hours", "For 1 day", "For 1 week", "Until reply", "Forever", "separator", "Ask each time"]), menuSpec.items[3].children[1]);
+
+const pickOption = async (pick) => { nextPick = pick; iconButton(render(), "project-sidebar-sort").props.onPress(); await wait(); await wait(); };
+
+// sort name
+await pickOption("sort:name");
+check("sort name store", state["sort-mode"] === "name", state["sort-mode"]);
+// group by status
+await pickOption("group:status");
+sessions[2].status = "waiting-question";
+sessions.push({ id: "s4", serverId: "local", projectId: "p3", directory: "/w/gamma", title: "Gamma", status: "idle", updated: 100, messagesVersion: 0 });
+tree = render();
+check("group by status headings", ["Needs you", "Working", "Idle"].every((label) => walk(tree).some((n) => n.kind === "text" && n.content === label)), walk(tree).filter((n) => n.kind === "text").map((n) => n.content));
+check("bucket row for needs", walk(tree).some((n) => n.props && n.props.key === "bucket:needs"));
+await pickOption("group:none");
+sessions[2].status = "idle";
+sessions.pop();
+check("group by none restored", state["group-by"] === "none" && !walk(render()).some((n) => n.props && typeof n.props.key === "string" && n.props.key.startsWith("bucket:")), state["group-by"]);
+// show on row: time off then on
+await pickOption("show:time");
+tree = render();
+check("time hidden off", state["show-time"] === false && !walk(tree).some((n) => n.props && n.props.key === "ago"));
+await pickOption("show:time");
+tree = render();
+check("time shown back", state["show-time"] === true && walk(tree).some((n) => n.props && n.props.key === "ago"));
+// actions pin toggle
+await pickOption("action:pin");
+tree = render();
+check("pin quick action off", state["row-actions"].join(",") === "" && !iconButton(tree, "quick-pin:s1"), state["row-actions"]);
+await pickOption("action:pin");
+tree = render();
+check("pin quick action on", state["row-actions"].join(",") === "pin" && !!iconButton(tree, "quick-pin:s1"), state["row-actions"]);
+// quick pin click
+state["pinned-sessions"] = [];
+tree = render();
+iconButton(tree, "quick-pin:s1").props.onPress();
+check("quick pin toggles session", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s1"]), state["pinned-sessions"]);
+// hide action fixed duration
+await pickOption("action-hide:1h");
+tree = render();
+check("hide action 1h enabled", state["row-actions"].includes("hide") && state["hide-action"] === "1h" && !!iconButton(tree, "quick-hide:s1"), { a: state["row-actions"], h: state["hide-action"] });
+iconButton(tree, "quick-hide:s1").props.onPress({});
+await wait();
+tree = render();
+check("quick hide fixed hides session", !sessionFrame(tree, "s1") && !!sessionFrame(tree, "s2"), "s1 hidden");
+// reset hidden, test ask each time
+state["hidden-sessions"] = {};
+tree = render();
+await pickOption("action-hide:ask");
+tree = render();
+check("hide action ask enabled", state["hide-action"] === "ask" && !!iconButton(tree, "quick-hide:s1"), state["hide-action"]);
+nextPick = "hide:4h";
+iconButton(tree, "quick-hide:s1").props.onPress({});
+await wait(); await wait();
+check("quick hide ask opens choices", menuSpec && menuSpec.anchorKey === "quick-hide:s1" && menuSpec.items.length === 6 && menuSpec.items[0].title === "For 1 hour", menuSpec);
+check("quick hide ask hides chosen", typeof (state["hidden-sessions"]["local::s1"] || {}).until === "number", state["hidden-sessions"]);
+state["hidden-sessions"] = {};
+tree = render();
+// hide off
+await pickOption("action-hide:off");
+tree = render();
+check("hide action off", state["hide-action"] === "off" && !state["row-actions"].includes("hide") && !iconButton(tree, "quick-hide:s1"), { a: state["row-actions"], h: state["hide-action"] });
+state["pinned-sessions"] = [];
+
+
+// --- Settings: placement, shown limits -------------------------------------------------------
+const projectNames = (tree) => walk(tree).filter((n) => n.kind === "row" && n.props && typeof n.props.key === "string" && n.props.key.startsWith("project:")).map((row) => walk(row).find((n) => n.kind === "text" && n.props && n.props.key === "name")?.content);
+const projectRowFor = (tree, key) => walk(tree).find((n) => n.kind === "row" && n.props && n.props.key === "project:" + key);
+const projectFrame = (tree, key) => { const row = projectRowFor(tree, key); return row ? walk(row).find((n) => n.kind === "frame" && n.props && n.props.key === "main") : undefined; };
+const sessionOrder = (tree) => walk(tree).filter((n) => n.kind === "row" && n.props && typeof n.props.key === "string" && n.props.key.startsWith("session:")).map((n) => n.props.key);
+
+// initial slot
+check("initial slot at sidebar.section", slots.length === 1 && slots[0].spec.at === "sidebar.section" && slots[0].spec.id === "projects", slots.map((s) => [s.spec.id, s.spec.at]));
+check("no buried AddSetting rows", settings.length === 0, settings.map((s) => s.id));
+const dialogSpec = dialogs.find((d) => d.id === "settings");
+check("settings dialog registered", !!dialogSpec && dialogSpec.title === "Project sidebar settings" && dialogSpec.size === "normal", dialogs.map((d) => d.id));
+const renderDialogTab = (tab) => {
+  const prev = state["settings-tab"];
+  state["settings-tab"] = tab;
+  const node = dialogSpec.render(view, {});
+  if (prev === undefined) delete state["settings-tab"];
+  else state["settings-tab"] = prev;
+  return node;
+};
+const dialogControls = () =>
+  ["projects", "sessions", "about"]
+    .map((tab) => renderDialogTab(tab))
+    .flatMap((node) => walk(node).filter((n) => n.kind === "settingsList").flatMap((list) => list.rows.map((row) => row.control)))
+    .filter(Boolean);
+let settingsDialogNode = dialogSpec.render(view, {});
+const dialogTabNode = walk(settingsDialogNode).find((n) => n.kind === "tabs");
+const dialogLists = walk(settingsDialogNode).filter((n) => n.kind === "settingsList");
+check("settings dialog has Projects, Sessions and About tabs", walk(settingsDialogNode).some((n) => n.kind === "dialogHeader") && !!dialogTabNode && JSON.stringify(dialogTabNode.props.items.map((i) => [i.id, i.label, i.icon])) === JSON.stringify([["projects", "Projects", "folder"], ["sessions", "Sessions", "speech-bubble"], ["about", "About", "info"]]) && dialogTabNode.props.value === "projects" && dialogTabNode.props.variant === "pill" && dialogTabNode.props.size === "small" && dialogLists.length === 1 && dialogLists[0].props.key === "project-sidebar-settings-projects" && dialogLists[0].rows.length === 6, { tabs: dialogTabNode && dialogTabNode.props, lists: dialogLists.map((l) => [l.props.key, l.props.title, l.rows.length]) });
+dialogTabNode.props.onChange({ value: "sessions" });
+const sessionsTabNode = dialogSpec.render(view, {});
+const sessionsTabTabs = walk(sessionsTabNode).find((n) => n.kind === "tabs");
+const sessionsTabLists = walk(sessionsTabNode).filter((n) => n.kind === "settingsList");
+check("settings dialog tabs switch to Sessions", state["settings-tab"] === "sessions" && sessionsTabTabs.props.value === "sessions" && sessionsTabLists.length === 1 && sessionsTabLists[0].props.key === "project-sidebar-settings-sessions" && sessionsTabLists[0].rows.length === 3, { state: state["settings-tab"], tabs: sessionsTabTabs.props.value, lists: sessionsTabLists.map((l) => [l.props.key, l.rows.length]) });
+sessionsTabTabs.props.onChange({ value: "about" });
+const aboutTabNode = dialogSpec.render(view, {});
+const aboutTabTabs = walk(aboutTabNode).find((n) => n.kind === "tabs");
+const aboutTabLists = walk(aboutTabNode).filter((n) => n.kind === "settingsList");
+check("settings dialog tabs switch to About", state["settings-tab"] === "about" && aboutTabTabs.props.value === "about" && aboutTabLists.length === 1 && aboutTabLists[0].props.key === "project-sidebar-settings-about", { state: state["settings-tab"], tabs: aboutTabTabs.props.value, lists: aboutTabLists.map((l) => l.props.key) });
+{
+  const about = aboutTabLists[0];
+  const aboutNodes = nodesIn(about.rows);
+  const aboutTexts = aboutNodes.filter((n) => n.kind === "text").map((n) => n.content);
+  const richNodes = aboutNodes.filter((n) => n.kind === "rich");
+  const links = richNodes.map((n) => n.items.find((item) => item && typeof item === "object"));
+  check("settings dialog About shows author and contact links", aboutTexts.includes("Omid Reza Keshtkar") && JSON.stringify(links.map((l) => l && l.href)) === JSON.stringify(["https://www.linkedin.com/in/omid-reza-keshtkar/", "https://omidrezakeshtkar.dev", "mailto:omidrezakeshtkar@outlook.com"]), { aboutTexts, links });
+  calls.external.length = 0;
+  richNodes[0].props.onLink({ href: links[0].href });
+  richNodes[2].props.onLink({ href: links[2].href });
+  check("About links open through the host", JSON.stringify(calls.external) === JSON.stringify(["https://www.linkedin.com/in/omid-reza-keshtkar/", "mailto:omidrezakeshtkar@outlook.com"]), calls.external);
+}
+aboutTabTabs.props.onChange({ value: "projects" });
+check("settings dialog tabs return to Projects", state["settings-tab"] === "projects", state["settings-tab"]);
+{
+  const savedTabs = ui.tabs;
+  delete ui.tabs;
+  const legacyNode = dialogSpec.render(view, {});
+  ui.tabs = savedTabs;
+  const legacyLists = walk(legacyNode).filter((n) => n.kind === "settingsList");
+  check("settings modal falls back to stacked cards without ui.tabs", legacyLists.length === 3 && legacyLists.map((l) => l.props.title).join(",") === "Projects,Sessions,About", legacyLists.map((l) => [l.props.title, l.rows.length]));
+}
+const dialogControlNodes = nodesIn(dialogControls());
+check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 5 && dialogControlNodes.filter((c) => c.kind === "switch").length === 4 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, dialogControlNodes.map((c) => c.kind));
+const headerSettingsButton = iconButton(render(), "project-sidebar-settings");
+check("header settings button exists", !!headerSettingsButton && headerSettingsButton.props.icon === "settings-gear" && headerSettingsButton.props.label === "Project sidebar settings", headerSettingsButton && headerSettingsButton.props);
+headerSettingsButton.props.onPress();
+check("header settings button opens dialog", calls.dialogs[calls.dialogs.length - 1] === "settings", calls.dialogs);
+state["projects-collapsed"] = true;
+const collapsedSettingsButton = iconButton(render(), "project-sidebar-settings");
+const collapsedHeaderRow = walk(render()).find((n) => n.kind === "row" && n.props && n.props.key === "header");
+const collapsedHeaderKeys = collapsedHeaderRow ? collapsedHeaderRow.children.map((n) => n.props && n.props.key) : [];
+check("settings button stays visible when collapsed", !!collapsedSettingsButton && !iconButton(render(), "project-sidebar-sort") && JSON.stringify(collapsedHeaderKeys) === JSON.stringify(["toggle", "project-sidebar-settings"]), { settings: !!collapsedSettingsButton, sort: !!iconButton(render(), "project-sidebar-sort"), keys: collapsedHeaderKeys });
+collapsedSettingsButton.props.onPress();
+state["projects-collapsed"] = false;
+let placementNode = dialogControls()[0];
+check("placement setting default header", placementNode.kind === "select" && placementNode.props.value === "header" && placementNode.props.options.some((o) => o.value === "footer"), placementNode.props);
+placementNode.props.onChange({ value: "footer" });
+check("placement footer attaches sidebar.footer", slots.length === 2 && slots[0].withdrawn === true && slots[1].spec.at === "sidebar.footer" && state.placement === "footer", slots.map((s) => [s.spec.at, s.withdrawn]));
+placementNode = dialogControls()[0];
+check("placement setting reads footer", placementNode.props.value === "footer");
+placementNode.props.onChange({ value: "header" });
+check("placement header restores sidebar.section", slots.length === 3 && slots[1].withdrawn === true && slots[2].spec.at === "sidebar.section", slots.map((s) => [s.spec.at, s.withdrawn]));
+
+let projLimitNode = dialogControls()[1];
+let projLimitSelect = selectIn(projLimitNode);
+const projLimitOptions = projLimitSelect.props.options || [];
+check("projects shown default all with compact 3-15 presets", projLimitSelect.props.value === "all" && projLimitOptions.length === 6 && JSON.stringify(projLimitOptions.map((o) => o.value)) === JSON.stringify(["3", "6", "9", "12", "15", "all"]), projLimitSelect.props);
+await projLimitSelect.props.onChange({ value: "bogus" });
+check("projects shown rejects invalid value", state["project-limit"] === "all", state["project-limit"]);
+projLimitSelect = selectIn(dialogControls()[1]);
+await projLimitSelect.props.onChange({ value: "6" });
+check("projects shown validates option", state["project-limit"] === "6", state["project-limit"]);
+nextPrompt = "20";
+await customIn(dialogControls()[1]).props.onPress();
+const customProjSelect = selectIn(dialogControls()[1]);
+check("projects custom prompt writes value shown via placeholder", state["project-limit"] === "20" && customProjSelect.props.value === "20" && customProjSelect.props.placeholder === "20 projects" && customProjSelect.props.options.length === 6 && calls.prompt.title === "Custom projects shown", { value: state["project-limit"], control: customProjSelect.props, prompt: calls.prompt });
+const toastCountBefore = calls.toasts.length;
+nextPrompt = "abc";
+await customIn(dialogControls()[1]).props.onPress();
+check("projects custom invalid value is rejected with toast", state["project-limit"] === "20" && calls.toasts.length === toastCountBefore + 1 && calls.toasts[calls.toasts.length - 1][0] === "error", calls.toasts.slice(-2));
+state["project-limit"] = "1";
+state["project-list-show-all"] = false;
+tree = render();
+const projectsMore = walk(tree).find((n) => n.kind === "row" && n.props && n.props.key === "projects-more");
+check("projects limit caps project rows and shows Show more button", projectNames(tree).length === 1 && !!projectsMore && walk(projectsMore).some((n) => n.kind === "text" && n.content === "Show 1 more"), { projects: projectNames(tree), more: projectsMore && projectsMore.props });
+projectsMore.props.onPress();
+tree = render();
+check("projects Show more reveals remaining projects", state["project-list-show-all"] === true && projectNames(tree).length === 2 && !walk(tree).some((n) => n.kind === "row" && n.props?.key === "projects-more"), projectNames(tree));
+await selectIn(dialogControls()[1]).props.onChange({ value: "6" });
+check("changing project limit resets Show more", state["project-limit"] === "6" && state["project-list-show-all"] === false, { limit: state["project-limit"], showAll: state["project-list-show-all"] });
+state["project-limit"] = "all";
+state["project-list-show-all"] = false;
+
+let sessLimitNode = dialogControls()[6];
+let sessLimitSelect = selectIn(sessLimitNode);
+const sessLimitOptions = sessLimitSelect.props.options || [];
+check("sessions per project default 3 with compact 3-15 presets", sessLimitSelect.props.value === "3" && sessLimitOptions.length === 6 && JSON.stringify(sessLimitOptions.map((o) => o.value)) === JSON.stringify(["3", "6", "9", "12", "15", "all"]), sessLimitSelect.props);
+await sessLimitSelect.props.onChange({ value: "bogus" });
+check("sessions per project rejects invalid", state["session-limit"] === "3", state["session-limit"]);
+sessLimitSelect = selectIn(dialogControls()[6]);
+await sessLimitSelect.props.onChange({ value: "9" });
+check("sessions per project validates option", state["session-limit"] === "9", state["session-limit"]);
+nextPrompt = "20";
+await customIn(dialogControls()[6]).props.onPress();
+const customSessSelect = selectIn(dialogControls()[6]);
+check("sessions custom prompt writes value shown via placeholder", state["session-limit"] === "20" && customSessSelect.props.value === "20" && customSessSelect.props.placeholder === "20 sessions" && customSessSelect.props.options.length === 6 && calls.prompt.title === "Custom sessions shown", { value: state["session-limit"], prompt: calls.prompt });
+state["session-limit"] = "1";
+state["expanded-projects"] = ["local::p1"];
+state["show-all-projects"] = [];
+state["pinned-sessions"] = [];
+tree = render();
+const sessionMore = walk(tree).find((n) => n.kind === "row" && /^more:/.test(n.props?.key || ""));
+check("session limit caps rows + Show more button", sessionOrder(tree).length === 1 && !!sessionMore && walk(sessionMore).some((n) => n.kind === "text" && /Show 1 more/.test(n.content || "")), { order: sessionOrder(tree), more: sessionMore && sessionMore.props });
+sessionMore.props.onPress();
+tree = render();
+check("session Show more reveals remaining sessions", (state["show-all-projects"] || []).includes("local::p1") && sessionOrder(tree).length === 2, sessionOrder(tree));
+state["show-all-projects"] = ["local::p1"];
+await selectIn(dialogControls()[6]).props.onChange({ value: "6" });
+check("changing session limit resets session Show more", state["session-limit"] === "6" && JSON.stringify(state["show-all-projects"]) === JSON.stringify([]), { limit: state["session-limit"], showAll: state["show-all-projects"] });
+state["session-limit"] = "3";
+state["expanded-projects"] = ["local::p1"];
+
+let projectDragNode = dialogControls()[2];
+check("project drag handles default on", projectDragNode.kind === "switch" && projectDragNode.props.checked === true, projectDragNode && projectDragNode.props);
+projectDragNode.props.onChange({ checked: false });
+check("project drag handles switch writes store", state["project-drag-handles"] === false && dialogControls()[2].props.checked === false, state["project-drag-handles"]);
+state["project-drag-handles"] = true;
+let pinnedProjectSectionNode = dialogControls()[3];
+check("pinned projects section default off", pinnedProjectSectionNode.kind === "switch" && pinnedProjectSectionNode.props.checked === false, pinnedProjectSectionNode && pinnedProjectSectionNode.props);
+pinnedProjectSectionNode.props.onChange({ checked: true });
+check("pinned projects section switch writes store", state["pinned-project-section"] === true && dialogControls()[3].props.checked === true, state["pinned-project-section"]);
+state["pinned-project-section"] = false;
+let projectStatusNode = dialogControls()[4];
+check("project status style default detailed", projectStatusNode.kind === "select" && projectStatusNode.props.value === "detailed" && JSON.stringify(projectStatusNode.props.options.map((o) => o.value)) === JSON.stringify(["detailed", "compact", "off"]), projectStatusNode && projectStatusNode.props);
+projectStatusNode.props.onChange({ value: "bogus" });
+check("project status style rejects invalid value", state["project-status-style"] === undefined || state["project-status-style"] === "detailed", state["project-status-style"]);
+projectStatusNode = dialogControls()[4];
+projectStatusNode.props.onChange({ value: "compact" });
+check("project status style selects option", state["project-status-style"] === "compact" && dialogControls()[4].props.value === "compact", state["project-status-style"]);
+state["project-status-style"] = "detailed";
+const opencodeActionsNode = dialogControls()[5];
+check("opencode actions default off with placement options", opencodeActionsNode.kind === "select" && opencodeActionsNode.props.value === "off" && JSON.stringify(opencodeActionsNode.props.options.map((o) => o.value)) === JSON.stringify(["off", "inside", "below", "above"]), opencodeActionsNode.props);
+opencodeActionsNode.props.onChange({ value: "inside" });
+check("opencode actions selects inside Projects", state["opencode-actions"] === "inside" && dialogControls()[5].props.value === "inside", state["opencode-actions"]);
+opencodeActionsNode.props.onChange({ value: "below" });
+check("opencode actions selects below Projects", state["opencode-actions"] === "below" && dialogControls()[5].props.value === "below", state["opencode-actions"]);
+opencodeActionsNode.props.onChange({ value: "above" });
+check("opencode actions selects above Projects", state["opencode-actions"] === "above" && dialogControls()[5].props.value === "above", state["opencode-actions"]);
+opencodeActionsNode.props.onChange({ value: "bogus" });
+check("opencode actions rejects invalid value", state["opencode-actions"] === "off", state["opencode-actions"]);
+let pinnedSectionNode = dialogControls()[7];
+check("pinned sessions section default off", pinnedSectionNode.kind === "switch" && pinnedSectionNode.props.checked === false, pinnedSectionNode && pinnedSectionNode.props);
+pinnedSectionNode.props.onChange({ checked: true });
+check("pinned sessions section switch writes store", state["pinned-session-section"] === true && dialogControls()[7].props.checked === true, state["pinned-session-section"]);
+state["pinned-session-section"] = false;
+let sessionDragNode = dialogControls()[8];
+check("session drag handles default on", sessionDragNode.kind === "switch" && sessionDragNode.props.checked === true, sessionDragNode && sessionDragNode.props);
+sessionDragNode.props.onChange({ checked: false });
+check("session drag handles switch writes store", state["session-drag-handles"] === false && dialogControls()[8].props.checked === false, state["session-drag-handles"]);
+state["session-drag-handles"] = true;
+
+// --- OpenCode action rows inside the plugin -------------------------------------------------
+state["projects-collapsed"] = false;
+state["expanded-projects"] = [];
+state["opencode-actions"] = "off";
+tree = render();
+check("opencode actions hidden when off", !walk(tree).some((n) => n.kind === "col" && n.props?.key === "opencode-actions"));
+state["opencode-actions"] = "below";
+tree = render();
+let rootColumn = walk(tree).find((n) => n.kind === "col" && n.props?.key === "project-sidebar");
+let actionColumn = walk(tree).find((n) => n.kind === "col" && n.props?.key === "opencode-actions");
+check("opencode actions below Projects renders after list", !!rootColumn && !!actionColumn && rootColumn.children.map((n) => n.props?.key).join(",") === "header,list,opencode-actions", rootColumn && rootColumn.children.map((n) => n.props?.key));
+const actionRows = actionColumn ? actionColumn.children : [];
+check(
+  "opencode action rows match native labels and icons",
+  JSON.stringify(actionRows.map((n) => [n.props?.key, n.props?.label, n.children?.[0]?.name, n.children?.[1]?.content])) ===
+    JSON.stringify([
+      ["opencode-new-session", "New session", "new-session", "New session"],
+      ["opencode-home", "Home", "sessions-stack", "Home"],
+      ["opencode-search", "Search sessions", "magnifying-glass", "Search sessions"],
+      ["opencode-automations", "Automations", "clock", "Automations"],
+    ]),
+  actionRows.map((n) => [n.props?.key, n.props?.label, n.children?.[0]?.name, n.children?.[1]?.content]),
+);
+calls.commandsRun.length = 0;
+for (const row of actionRows) row.props.onPress();
+check("opencode action rows run host commands", JSON.stringify(calls.commandsRun) === JSON.stringify(["session.new", "home", "sessions", "automations.open"]), calls.commandsRun);
+routeKind = "home";
+tree = render();
+const activeHome = walk(tree).find((n) => n.props?.key === "opencode-home");
+const inactiveSearch = walk(tree).find((n) => n.props?.key === "opencode-search");
+check("Home action reflects active route", activeHome?.props?.selected === true && inactiveSearch?.props?.selected === false, { home: activeHome?.props?.selected, search: inactiveSearch?.props?.selected });
+routeKind = "automations";
+tree = render();
+check("Automations action reflects active route", walk(tree).find((n) => n.props?.key === "opencode-automations")?.props?.selected === true);
+routeKind = "session";
+state["opencode-actions"] = "inside";
+tree = render();
+rootColumn = walk(tree).find((n) => n.kind === "col" && n.props?.key === "project-sidebar");
+check("opencode actions inside Projects renders between header and list", rootColumn && rootColumn.children.map((n) => n.props?.key).join(",") === "header,opencode-actions,list", rootColumn && rootColumn.children.map((n) => n.props?.key));
+state["opencode-actions"] = "above";
+tree = render();
+rootColumn = walk(tree).find((n) => n.kind === "col" && n.props?.key === "project-sidebar");
+check("opencode actions above Projects renders before header", rootColumn && rootColumn.children.map((n) => n.props?.key).join(",") === "opencode-actions,header,list", rootColumn && rootColumn.children.map((n) => n.props?.key));
+state["projects-collapsed"] = true;
+state["opencode-actions"] = "inside";
+tree = render();
+rootColumn = walk(tree).find((n) => n.kind === "col" && n.props?.key === "project-sidebar");
+check("opencode actions inside Projects stay under header when collapsed", rootColumn && rootColumn.children.map((n) => n.props?.key).join(",") === "header,opencode-actions", rootColumn && rootColumn.children.map((n) => n.props?.key));
+state["opencode-actions"] = "below";
+tree = render();
+rootColumn = walk(tree).find((n) => n.kind === "col" && n.props?.key === "project-sidebar");
+check("opencode actions stay visible when Projects collapsed", rootColumn && rootColumn.children.map((n) => n.props?.key).join(",") === "header,opencode-actions", rootColumn && rootColumn.children.map((n) => n.props?.key));
+state["projects-collapsed"] = false;
+state["opencode-actions"] = "off";
+render();
+
+// --- Hover-only project pin + custom pinned order --------------------------------------------
+tree = render();
+{
+  const row = projectRowFor(tree, "local::p1");
+  const overlay = walk(row).find((n) => n.kind === "row" && n.props && n.props.key === "pin-overlay");
+  const pinBtn = overlay && walk(overlay).find((n) => n.kind === "iconButton" && /^pin:/.test(n.props?.key || ""));
+  check("project pin overlay hidden until hover", overlay && overlay.props.revealOnHover === true && !!pinBtn, overlay && overlay.props);
+}
+
+state["pinned-projects"] = [];
+state["sort-mode"] = "name";
+state["expanded-projects"] = [];
+const p1Context = projectFrame(render(), "local::p1").props.onContextMenu;
+const p2Context = projectFrame(render(), "local::p2").props.onContextMenu;
+nextPick = "pin"; await fire(p2Context, { x: 120, y: 160 });
+nextPick = "pin"; await fire(p1Context, { x: 120, y: 160 });
+check("pinned projects keep pin order", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p2", "local::p1"]), state["pinned-projects"]);
+tree = render();
+check("pinned project order wins over sort", projectNames(tree).join(",") === "beta,alpha", projectNames(tree));
+nextPick = null;
+await fire(projectFrame(tree, "local::p1").props.onContextMenu, { x: 120, y: 160 });
+const pinnedMenu = menuSpec.items.map((i) => [i.title || i.kind, i.enabled]);
+check("pinned project menu move entries", JSON.stringify(pinnedMenu.slice(2, 5)) === JSON.stringify([["Unpin project", null], ["Move up", true], ["Move down", false]]), pinnedMenu);
+nextPick = "pin-up"; await fire(projectFrame(tree, "local::p1").props.onContextMenu, { x: 120, y: 160 });
+check("move pinned project up", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p1", "local::p2"]) && projectNames(render(tree)).join(",") === "alpha,beta", state["pinned-projects"]);
+state["pinned-projects"] = [];
+
+// --- Session pin order + move entries ---------------------------------------------------------
+state["pinned-sessions"] = ["local::s1", "local::s2"];
+state["expanded-projects"] = ["local::p1"];
+tree = render();
+check("pinned session order wins over status", sessionOrder(tree).join(",") === "session:s1,session:s2", sessionOrder(tree));
+// session s2 context menu should include Move up / Move down
+const s2Frame = sessionFrame(tree, "s2");
+nextPick = null;
+await fire(s2Frame.props.onContextMenu, { x: 100, y: 172 });
+const s2Titles = menuSpec.items.map((i) => [i.title || i.kind, i.enabled]);
+check("pinned session menu move entries", JSON.stringify(s2Titles.slice(4, 8)) === JSON.stringify([["Unpin", null], ["Move up", true], ["Move down", false], ["Mute", null]]), s2Titles);
+nextPick = "pin-up"; await fire(s2Frame.props.onContextMenu, { x: 100, y: 172 });
+check("move pinned session up", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s2", "local::s1"]) && sessionOrder(render(tree)).join(",") === "session:s2,session:s1", state["pinned-sessions"]);
+state["pinned-sessions"] = [];
+state["sort-mode"] = "running";
+
+
+// --- Dedicated Settings page ------------------------------------------------------------------
+check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
+const pageNode = settingsPages[0].render(view, {});
+const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
+check("settings page renders Projects, Sessions and About lists", pageLists.length === 3 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "About" && pageLists[0].rows.length === 6 && pageLists[1].rows.length === 3 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")), pageLists.map((list) => [list.props.title, list.rows.length]));
+const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
+const pageControlNodes = nodesIn(pageControls);
+check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 5 && pageControlNodes.filter((c) => c.kind === "switch").length === 4 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
+const pagePlacementSelect = selectIn(pageControls[0]);
+check("settings page controls read stores", pagePlacementSelect.props.value === state.placement || pagePlacementSelect.props.value === "header", pagePlacementSelect.props.value);
+check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 9, settingsPages[0].entries);
+await selectIn(pageControls[1]).props.onChange({ value: "12" });
+check("settings page control writes store", state["project-limit"] === "12", state["project-limit"]);
+state["project-limit"] = "all";
+
+// --- Hover hides the row time while quick actions show ----------------------------------------
+state["row-actions"] = ["pin"];
+state["hide-action"] = "off";
+state["show-time"] = true;
+state["expanded-projects"] = ["local::p1"];
+state["pinned-sessions"] = ["local::s1"];
+tree = render();
+{
+  const row = sessionRow(tree, "s1");
+  const agoText = () => walk(sessionRow(render(), "s1")).find((n) => n.kind === "text" && n.props && n.props.key === "ago");
+  const pinIcon = () => walk(sessionRow(render(), "s1")).find((n) => n.kind === "icon" && n.props && n.props.key === "pin");
+  check("session row hover handler exists", !!(row && row.props && row.props.onHover), row && row.props);
+  check("time visible before hover", agoText() && agoText().props.opacity === 1, agoText() && agoText().props);
+  check("static session pin visible before hover", pinIcon() && pinIcon().props.opacity === 1, pinIcon() && pinIcon().props);
+  row.props.onHover({ entered: true });
+  check("hover hides row time", agoText() && agoText().props.opacity === 0, agoText() && agoText().props);
+  check("hover hides static session pin under overlay", pinIcon() && pinIcon().props.opacity === 0, pinIcon() && pinIcon().props);
+  sessionRow(render(), "s1").props.onHover({ entered: false });
+  check("leaving restores row time", agoText() && agoText().props.opacity === 1, agoText() && agoText().props);
+  check("leaving restores static session pin", pinIcon() && pinIcon().props.opacity === 1, pinIcon() && pinIcon().props);
+}
+state["pinned-sessions"] = [];
+
+// --- Project status dots fade under the hover pin overlay -------------------------------------
+{
+  const projectRow = () => walk(render()).find((n) => n.kind === "row" && n.props && n.props.key === "project:local::p1");
+  const projectDots = () => {
+    const row = projectRow();
+    return row && walk(row).find((n) => n.kind === "row" && n.props && n.props.key === "dots");
+  };
+  check("project row hover handler exists", !!(projectRow() && projectRow().props && projectRow().props.onHover), projectRow() && projectRow().props);
+  check("project status dots visible before hover", projectDots() && projectDots().props.opacity === 1, projectDots() && projectDots().props);
+  projectRow().props.onHover({ entered: true });
+  check("project hover hides status dots", projectDots() && projectDots().props.opacity === 0, projectDots() && projectDots().props);
+  projectRow().props.onHover({ entered: false });
+  check("leaving project restores status dots", projectDots() && projectDots().props.opacity === 1, projectDots() && projectDots().props);
+}
+
+// --- Project hover gutter reserves overlay width so long titles truncate ----------------------
+{
+  state["expanded-projects"] = ["local::p1"];
+  state["pinned-projects"] = [];
+  state["project-drag-handles"] = true;
+  let t = render();
+  const p1Row = (treeNow) => walk(treeNow).find((n) => n.kind === "row" && n.props && n.props.key === "project:local::p1");
+  const gutter = (treeNow) => walk(treeNow).find((n) => n.kind === "box" && n.props && n.props.key === "hover-gutter");
+  check("unhovered project has no hover gutter", !gutter(t), gutter(t) && gutter(t).props);
+  p1Row(t).props.onHover({ entered: true });
+  t = render();
+  check("hovered unpinned project reserves 56pt overlay gutter", !!gutter(t) && gutter(t).props.w === 56 && gutter(t).props.shrink === false, gutter(t) && gutter(t).props);
+  state["pinned-projects"] = ["local::p1"];
+  t = render();
+  check("hovered pinned project reserves 78pt overlay gutter", !!gutter(t) && gutter(t).props.w === 78, gutter(t) && gutter(t).props);
+  state["project-drag-handles"] = false;
+  t = render();
+  check("hover gutter shrinks to 56 when project drag handles hidden", !!gutter(t) && gutter(t).props.w === 56, gutter(t) && gutter(t).props);
+  state["project-drag-handles"] = true;
+  state["pinned-projects"] = [];
+  p1Row(t).props.onHover({ entered: false });
+  t = render();
+  check("leaving project removes hover gutter", !gutter(t), gutter(t) && gutter(t).props);
+}
+
+// --- Active session fill spans full row from before the status dot ----------------------------
+{
+  routedSession = sessions[0];
+  state["expanded-projects"] = ["local::p1"];
+  state["pinned-sessions"] = [];
+  const t = render();
+  const row = sessionRow(t, "s1");
+  const main = sessionFrame(t, "s1");
+  check("active session fill frame spans full row", row.props.pl === 0 && row.props.pr === 0 && main.props.pl === 8 && main.props.pr === 8 && main.props.grow === 1 && main.props.selected === true, { row: { pl: row.props.pl, pr: row.props.pr }, main: { pl: main.props.pl, pr: main.props.pr, selected: main.props.selected } });
+  routedSession = null;
+  const plain = sessionFrame(render(), "s1");
+  check("inactive session main frame keeps project-icon alignment", plain.props.pl === 8 && plain.props.pr === 8 && plain.props.selected === false, { pl: plain.props.pl, pr: plain.props.pr, selected: plain.props.selected });
+}
+
+// --- Drag reorder among pinned projects and sessions ------------------------------------------
+{
+  const originalMemo = view.Memo;
+  let memoCalls = 0;
+  view.Memo = (...args) => {
+    memoCalls++;
+    return originalMemo(...args);
+  };
+  render();
+  view.Memo = originalMemo;
+  check("sidebar rebuilds without view.Memo so host drop zones register on every render", memoCalls === 0, memoCalls);
+}
+state["pinned-projects"] = ["local::p1", "local::p2"];
+state["pinned-sessions"] = ["local::s1", "local::s2"];
+state["expanded-projects"] = ["local::p1"];
+tree = render();
+{
+  const dropP1 = walk(tree).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p1");
+  const dragP1 = walk(tree).find((n) => n.kind === "dragItem" && n.props && n.props.key === "drag-project:local::p1");
+  check("pinned project wrapped in drop/drag", !!dropP1 && !!dragP1 && dragP1.props.data === "local::p1" && dragP1.props.group === dropP1.props.group && typeof dropP1.props.onDrop === "function", { drop: !!dropP1, drag: !!dragP1 });
+  const projectOverlay = dropP1.children[0].children.find((n) => n.props && n.props.key === "pin-overlay");
+  const projectGrip = projectOverlay && projectOverlay.children.find((n) => n.kind === "dragItem" && n.props.key === "drag-project:local::p1");
+  const projectNewSession = projectOverlay && projectOverlay.children.find((n) => n.kind === "iconButton" && n.props.key === "new-session:local::p1");
+  check("pinned project grip sits in hover pin overlay with spacing", !!projectGrip && projectGrip.children[0].props.key === "grip" && projectGrip.children[0].props.help === "Drag to reorder" && projectOverlay.props.gap === 4 && !!projectNewSession && projectNewSession.props.icon === "new-session", projectOverlay && projectOverlay.props);
+  const tabCount = calls.tabOpens.length;
+  projectNewSession.props.onPress();
+  const openDraft = calls.tabOpens[calls.tabOpens.length - 1];
+  check("project new session button opens draft tab", calls.tabOpens.length === tabCount + 1 && openDraft.server === "local" && openDraft.directory === "/w/alpha" && openDraft.focus === true, openDraft);
+  // p2 is pinned too, so wrap exists; remove it and confirm only pinned wraps remain
+  state["pinned-projects"] = ["local::p1"];
+  tree = render();
+  check("unpinned project not draggable", !walk(tree).some((n) => n.props && n.props.key === "drag-project:local::p2"), "p2 should have no drag wrapper");
+  state["pinned-projects"] = ["local::p1", "local::p2"];
+  tree = render();
+  const dropOnP1 = walk(tree).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p1");
+  dropOnP1.props.onDrop({ data: "local::p2", placement: "before" });
+  check("drop reorders pinned projects before", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p2", "local::p1"]) && projectNames(render()).join(",") === "beta,alpha", state["pinned-projects"]);
+  const dropOnP2 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p2");
+  dropOnP2.props.onDrop({ data: "local::p1", placement: "before" });
+  check("drop reorders pinned projects again", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p1", "local::p2"]), state["pinned-projects"]);
+  const dropInsideP2 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p2");
+  dropInsideP2.props.onDrop({ data: "local::p1", placement: "inside" });
+  check("drop inside downward moves pinned project after target", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p2", "local::p1"]) && projectNames(render()).join(",") === "beta,alpha", state["pinned-projects"]);
+  dropInsideP2.props.onDrop({ data: "local::p1", placement: "inside" });
+  check("drop inside upward moves pinned project before target", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p1", "local::p2"]), state["pinned-projects"]);
+  const dropInsideP1 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p1");
+  dropInsideP1.props.onDrop({ data: "local::p2", placement: "before" });
+  check("explicit before still places source before target", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p2", "local::p1"]), state["pinned-projects"]);
+  const dropEdgeP1 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p1");
+  dropEdgeP1.props.onDrop({ data: "local::p2", placement: "before" });
+  check("near-edge downward project drop passes adjacent target", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p1", "local::p2"]), state["pinned-projects"]);
+  const dropEdgeP2 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p2");
+  dropEdgeP2.props.onDrop({ data: "local::p1", placement: "before" });
+  check("near-edge downward project drop swaps again", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p2", "local::p1"]), state["pinned-projects"]);
+  const dropSelfP1 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p2");
+  dropSelfP1.props.onDrop({ data: "local::p2", placement: "inside" });
+  check("project drop onto itself keeps order", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p2", "local::p1"]), state["pinned-projects"]);
+
+  const dropS2 = walk(tree).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-session:s2");
+  const dragS2 = walk(tree).find((n) => n.kind === "dragItem" && n.props && n.props.key === "drag-session:s2");
+  check("pinned session wrapped in drop/drag", !!dropS2 && !!dragS2 && dragS2.props.data === "local::s2" && dragS2.props.label === "Second", { drop: !!dropS2, drag: !!dragS2 });
+  const sessionRightOverlay = dropS2.children[0].children.find((n) => n.props && n.props.key === "quick");
+  const sessionGrip = sessionRightOverlay && sessionRightOverlay.children.find((n) => n.kind === "dragItem" && n.props.key === "drag-session:s2");
+  const sessionPin = sessionRightOverlay && sessionRightOverlay.children.find((n) => n.kind === "iconButton" && n.props.key === "quick-pin:s2");
+  check("pinned session grip sits beside Pin in right hover overlay", !!sessionGrip && sessionGrip.children[0].props.key === "grip" && sessionGrip.children[0].props.help === "Drag to reorder" && !!sessionPin && sessionRightOverlay.props.gap === 4 && !dropS2.children[0].children.some((n) => n.props && n.props.key === "grip-overlay"), sessionRightOverlay && sessionRightOverlay.props);
+  dropS2.props.onDrop({ data: "local::s1", placement: "after" });
+  check("drop reorders pinned sessions after", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s2", "local::s1"]) && sessionOrder(render()).join(",") === "session:s2,session:s1", state["pinned-sessions"]);
+  state["pinned-sessions"] = ["local::s1", "local::s2"];
+  tree = render();
+  const dropInsideS2 = walk(tree).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-session:s2");
+  dropInsideS2.props.onDrop({ data: "local::s1", placement: "inside" });
+  check("drop inside downward moves pinned session after target", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s2", "local::s1"]) && sessionOrder(render()).join(",") === "session:s2,session:s1", state["pinned-sessions"]);
+  dropInsideS2.props.onDrop({ data: "local::s1", placement: "inside" });
+  check("drop inside upward moves pinned session before target", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s1", "local::s2"]), state["pinned-sessions"]);
+  const dropEdgeS2 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-session:s2");
+  dropEdgeS2.props.onDrop({ data: "local::s1", placement: "before" });
+  check("near-edge downward session drop passes adjacent target", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s2", "local::s1"]), state["pinned-sessions"]);
+  state["pinned-sessions"] = ["local::s1", "local::s2"];
+  const dropEdgeS1 = walk(render()).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-session:s1");
+  dropEdgeS1.props.onDrop({ data: "local::s2", placement: "after" });
+  check("near-edge upward session drop passes adjacent target", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s2", "local::s1"]), state["pinned-sessions"]);
+  state["pinned-sessions"] = ["local::s1", "local::s2"];
+  state["pinned-sessions"] = ["local::s1"];
+  tree = render();
+  check("unpinned session not draggable", !walk(tree).some((n) => n.props && (n.props.key === "drag-session:s2" || n.props.key === "drop-session:s2")), "s2 should have no drag or drop wrapper");
+  state["pinned-sessions"] = ["local::s1", "local::s2"];
+  tree = render();
+  // cross-project drop ignored
+  state["pinned-sessions"] = ["local::s1", "local::s3"];
+  tree = render();
+  const dropS1 = walk(tree).find((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-session:s1");
+  dropS1.props.onDrop({ data: "local::s3", placement: "before" });
+  check("cross-project pinned session drop ignored", JSON.stringify(state["pinned-sessions"]) === JSON.stringify(["local::s1", "local::s3"]), state["pinned-sessions"]);
+}
+state["pinned-projects"] = [];
+state["pinned-sessions"] = [];
+
+// --- Hide drag handles and pinned session section settings ------------------------------------
+state["expanded-projects"] = ["local::p1"];
+state["pinned-projects"] = ["local::p1"];
+state["pinned-sessions"] = ["local::s2"];
+state["row-actions"] = ["pin"];
+state["hide-action"] = "off";
+state["session-limit"] = "4";
+state["project-drag-handles"] = false;
+state["session-drag-handles"] = false;
+tree = render();
+check("project drag handle hidden by setting", !walk(tree).some((n) => n.kind === "dragItem" && n.props && n.props.key === "drag-project:local::p1"));
+check("session drag handle hidden by setting", !walk(tree).some((n) => n.kind === "dragItem" && n.props && n.props.key === "drag-session:s2"));
+check("drop zones stay when drag handles hidden", walk(tree).some((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-project:local::p1") && walk(tree).some((n) => n.kind === "dropZone" && n.props && n.props.key === "drop-session:s2"));
+state["project-drag-handles"] = true;
+state["session-drag-handles"] = true;
+state["pinned-session-section"] = true;
+tree = render();
+{
+  const groupNode = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "group:local::p1");
+  const sequence = groupNode
+    ? groupNode.children
+        .map((n) => {
+          if (n.kind === "row" && n.props && String(n.props.key || "").startsWith("session-section:")) {
+            return walk(n).find((x) => x.kind === "text" && x.props && x.props.key === "label")?.content;
+          }
+          if (n.kind === "row" && n.props && n.props.key === "session:s1") return "row:s1";
+          if (n.kind === "dropZone" && n.props && n.props.key === "drop-session:s2") return "row:s2";
+          return null;
+        })
+        .filter(Boolean)
+    : [];
+  check("pinned session section headings and order", JSON.stringify(sequence) === JSON.stringify(["Pinned", "row:s2", "Sessions", "row:s1"]), sequence);
+  const headingTexts = walk(tree)
+    .filter((n) => n.kind === "row" && String(n.props?.key || "").startsWith("session-section:"))
+    .map((n) => [walk(n).find((x) => x.kind === "text" && x.props?.key === "label")?.content, walk(n).find((x) => x.kind === "text" && x.props?.key === "count")?.content]);
+  check("pinned session section counts", JSON.stringify(headingTexts) === JSON.stringify([["Pinned", "1"], ["Sessions", "1"]]), headingTexts);
+}
+state["pinned-session-section"] = false;
+tree = render();
+check("pinned sessions flat when section setting off", !walk(tree).some((n) => n.kind === "row" && String(n.props?.key || "").startsWith("session-section:")) && sessionOrder(tree).join(",") === "session:s2,session:s1", sessionOrder(tree));
+state["project-drag-handles"] = true;
+state["session-drag-handles"] = true;
+state["pinned-session-section"] = false;
+state["pinned-projects"] = [];
+state["pinned-sessions"] = [];
+
+// --- Finished-unread tracking, status colors, project indicators, and style setting --------
+state["expanded-projects"] = ["local::p1"];
+state["pinned-projects"] = [];
+state["pinned-sessions"] = [];
+state["muted-sessions"] = [];
+state["sort-mode"] = "running";
+state["group-by"] = "none";
+state["project-limit"] = "all";
+state["session-limit"] = "4";
+state["row-actions"] = ["pin"];
+state["hide-action"] = "off";
+state["show-time"] = true;
+state["pinned-session-section"] = false;
+state["pinned-project-section"] = false;
+state["project-status-style"] = "detailed";
+routedSession = null;
+tree = render();
+{
+  const projectMain = projectFrame(tree, "local::p1");
+  check("no finished status before transition", !walk(projectMain).some((n) => n.kind === "row" && n.props?.key === "finished-status") && sessionFrame(tree, "s2") !== undefined);
+  sessions[1].status = "idle";
+  tree = render();
+  const main = projectFrame(tree, "local::p1");
+  const finishedGroup = walk(main).find((n) => n.kind === "row" && n.props?.key === "finished-status");
+  const children = main.children || [];
+  const statusIndex = children.findIndex((n) => n.props?.key === "finished-status");
+  const nameIndex = children.findIndex((n) => n.kind === "text" && n.props?.key === "name");
+  check("finished status group appears before project name", statusIndex >= 0 && nameIndex >= 0 && statusIndex < nameIndex, { statusIndex, nameIndex, keys: children.map((n) => n.props?.key) });
+  check("normal finish shows finished and unread dots", !!finishedGroup && JSON.stringify(finishedGroup.children.map((n) => [n.props.key, n.props.fill])) === JSON.stringify([["finished", "status-success"], ["unread", "accent"]]), finishedGroup && finishedGroup.children.map((n) => [n.props.key, n.props.fill]));
+  const s2Main = sessionFrame(tree, "s2");
+  const s2Dot = s2Main && walk(s2Main).find((n) => n.kind === "box" && n.props?.key === "dot");
+  check("finished session uses distinct success dot", !!s2Dot && s2Dot.props.fill === "status-success", s2Dot && s2Dot.props);
+  check("finished session label says finished", /finished/.test(s2Main.props.label || ""), s2Main.props.label);
+
+  routedSession = sessions[1];
+  tree = render();
+  check("routed finished session clears project indicator", !walk(projectFrame(tree, "local::p1")).some((n) => n.kind === "row" && n.props?.key === "finished-status"));
+  check("routed finished session returns idle dot", walk(sessionFrame(tree, "s2")).find((n) => n.kind === "box" && n.props?.key === "dot").props.fill === "border-strong", walk(sessionFrame(tree, "s2")).find((n) => n.kind === "box" && n.props?.key === "dot").props);
+  routedSession = null;
+  tree = render();
+
+  sessions[1].status = "busy";
+  tree = render();
+  sessions[1].status = "error";
+  tree = render();
+  const errorGroup = walk(projectFrame(tree, "local::p1")).find((n) => n.kind === "row" && n.props?.key === "finished-status");
+  check("finished error shows three dots including danger error", !!errorGroup && JSON.stringify(errorGroup.children.map((n) => [n.props.key, n.props.fill])) === JSON.stringify([["finished", "status-success"], ["unread", "accent"], ["finished-error", "status-danger"]]), errorGroup && errorGroup.children.map((n) => [n.props.key, n.props.fill]));
+  check("finished error suppresses duplicate trailing error dot", !walk(projectFrame(tree, "local::p1")).some((n) => n.kind === "row" && n.props?.key === "dots"));
+  check("finished error session dot uses danger", walk(sessionFrame(tree, "s2")).find((n) => n.kind === "box" && n.props?.key === "dot").props.fill === "status-danger", walk(sessionFrame(tree, "s2")).find((n) => n.kind === "box" && n.props?.key === "dot").props);
+
+  state["project-status-style"] = "compact";
+  tree = render();
+  const compactGroup = walk(projectFrame(tree, "local::p1")).find((n) => n.kind === "row" && n.props?.key === "finished-status");
+  check("compact project status style shows one dot", !!compactGroup && JSON.stringify(compactGroup.children.map((n) => [n.props.key, n.props.fill])) === JSON.stringify([["finished-error", "status-danger"]]), compactGroup && compactGroup.children.map((n) => [n.props.key, n.props.fill]));
+  state["project-status-style"] = "off";
+  tree = render();
+  check("off project status style hides finished indicators", !walk(projectFrame(tree, "local::p1")).some((n) => n.kind === "row" && n.props?.key === "finished-status"));
+  const offDots = walk(projectFrame(tree, "local::p1")).find((n) => n.kind === "row" && n.props?.key === "dots");
+  check("off project status style keeps trailing error dot", !!offDots && offDots.children.some((n) => n.props?.key === "error" && n.props?.fill === "status-danger"), offDots && offDots.children.map((n) => [n.props?.key, n.props?.fill]));
+  state["project-status-style"] = "detailed";
+
+  sessions[1].status = "busy";
+  tree = render();
+  sessions[1].status = "idle";
+  tree = render();
+  check("normal finish returns before open click", walk(projectFrame(tree, "local::p1")).some((n) => n.kind === "row" && n.props?.key === "finished-status"));
+  sessionFrame(tree, "s2").props.onPress();
+  tree = render();
+  check("opening finished session clears project indicator", !walk(projectFrame(tree, "local::p1")).some((n) => n.kind === "row" && n.props?.key === "finished-status"));
+}
+sessions[1].status = "busy";
+routedSession = null;
+state["expanded-projects"] = [];
+state["project-status-style"] = "detailed";
+render();
+
+// --- Pinned projects section ------------------------------------------------------------------
+state["pinned-projects"] = ["local::p2"];
+state["sort-mode"] = "name";
+state["group-by"] = "none";
+state["project-limit"] = "all";
+state["pinned-project-section"] = true;
+state["expanded-projects"] = [];
+tree = render();
+{
+  const projectList = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "list");
+  const sequence = projectList
+    ? projectList.children
+        .map((n) => {
+          if (n.kind === "row" && n.props && String(n.props.key || "").startsWith("project-section:")) {
+            return walk(n).find((x) => x.kind === "text" && x.props && x.props.key === "label")?.content;
+          }
+          if (n.kind === "col" && n.props && String(n.props.key || "").startsWith("group:")) {
+            return "row:" + (walk(n).find((x) => x.kind === "text" && x.props && x.props.key === "name")?.content || "");
+          }
+          return null;
+        })
+        .filter(Boolean)
+    : [];
+  check("pinned projects section headings and order", JSON.stringify(sequence) === JSON.stringify(["Pinned", "row:beta", "Projects", "row:alpha"]), sequence);
+  const headingTexts = walk(tree)
+    .filter((n) => n.kind === "row" && String(n.props?.key || "").startsWith("project-section:"))
+    .map((n) => [walk(n).find((x) => x.kind === "text" && x.props?.key === "label")?.content, walk(n).find((x) => x.kind === "text" && x.props?.key === "count")?.content]);
+  check("pinned projects section counts", JSON.stringify(headingTexts) === JSON.stringify([["Pinned", "1"], ["Projects", "1"]]), headingTexts);
+}
+state["pinned-project-section"] = false;
+tree = render();
+check("pinned projects flat when section setting off", !walk(tree).some((n) => n.kind === "row" && String(n.props?.key || "").startsWith("project-section:")) && projectNames(tree).join(",") === "beta,alpha", projectNames(tree));
+state["pinned-projects"] = [];
+state["pinned-project-section"] = false;
+state["sort-mode"] = "running";
+
+state["expanded-projects"] = ["local::p1"];
+state["pinned-sessions"] = ["local::s1"]; state["muted-sessions"] = ["local::s1"];
+nextConfirm = true; nextPick = "delete"; await fire(sessionHandler, { x: 100, y: 150 });
+const delReq = calls.requests[calls.requests.length - 1];
+check("delete confirm dialog", calls.confirm && calls.confirm.title === "Delete session" && calls.confirm.destructive === true, calls.confirm);
+check("delete DELETE", delReq.method === "DELETE" && delReq.path === "/api/session/s1", delReq);
+check("delete closes tab", JSON.stringify(calls.tabCloses) === JSON.stringify(["tab1"]), calls.tabCloses);
+check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::s1") && !(state["muted-sessions"] || []).includes("local::s1"), { p: state["pinned-sessions"], m: state["muted-sessions"] });
+
+// --- Native commands, session.row menu contributions, and 1.21 compatibility -------------------
+{
+  const toggleCmd = commands.find((c) => c.id === "toggle-projects");
+  const settingsCmd = commands.find((c) => c.id === "open-settings");
+  check(
+    "registers Project sidebar palette commands with keybinds",
+    commands.length === 2 &&
+      !!toggleCmd &&
+      toggleCmd.group === "Project sidebar" &&
+      toggleCmd.section === "navigation" &&
+      toggleCmd.bind === "mod+alt+shift+p" &&
+      !!settingsCmd &&
+      settingsCmd.bind === "mod+alt+shift+s",
+    commands,
+  );
+  state["projects-collapsed"] = false;
+  toggleCmd.run();
+  const collapsedByCommand = state["projects-collapsed"] === true;
+  toggleCmd.run();
+  check("toggle command collapses and expands Projects", collapsedByCommand && state["projects-collapsed"] === false, state["projects-collapsed"]);
+  const dialogCount = calls.dialogs.length;
+  settingsCmd.run();
+  check("settings command opens the Project sidebar settings dialog", calls.dialogs.length === dialogCount + 1 && calls.dialogs[calls.dialogs.length - 1] === "settings", calls.dialogs);
+
+  const menuById = (id) => pluginMenus.find((m) => m.id === id);
+  const pinItem = menuById("native-pin-session");
+  const unpinItem = menuById("native-unpin-session");
+  const muteItem = menuById("native-mute-session");
+  const unmuteItem = menuById("native-unmute-session");
+  check(
+    "registers four session.row menu items on contract 1.22",
+    pluginMenus.length === 4 && pluginMenus.every((m) => m.menu === "session.row") && !!pinItem && !!unpinItem && !!muteItem && !!unmuteItem,
+    pluginMenus.map((m) => [m.id, m.menu]),
+  );
+  state["pinned-sessions"] = [];
+  state["muted-sessions"] = [];
+  check(
+    "native pin item is shown only for unpinned existing sessions",
+    pinItem.when("s1") === true && unpinItem.when("s1") === false && pinItem.when("missing") === false && pinItem.when("s1") === true,
+    { pin: pinItem.when("s1"), unpin: unpinItem.when("s1"), missing: pinItem.when("missing") },
+  );
+  pinItem.run("s1");
+  const pinnedByMenu = (state["pinned-sessions"] || []).includes("local::s1");
+  const afterPin = { pin: pinItem.when("s1"), unpin: unpinItem.when("s1") };
+  unpinItem.run("s1");
+  check(
+    "native pin/unpin menu items update pinned-sessions",
+    pinnedByMenu && afterPin.pin === false && afterPin.unpin === true && !(state["pinned-sessions"] || []).includes("local::s1"),
+    { pinnedByMenu, afterPin, pinned: state["pinned-sessions"] },
+  );
+  muteItem.run("s1");
+  const mutedByMenu = (state["muted-sessions"] || []).includes("local::s1");
+  const afterMute = { mute: muteItem.when("s1"), unmute: unmuteItem.when("s1") };
+  unmuteItem.run("s1");
+  check(
+    "native mute/unmute menu items update muted-sessions",
+    mutedByMenu && afterMute.mute === false && afterMute.unmute === true && !(state["muted-sessions"] || []).includes("local::s1"),
+    { mutedByMenu, afterMute, muted: state["muted-sessions"] },
+  );
+
+  const legacy = await import("../src/contributions.ts");
+  check(
+    "host contract helper compares major/minor contracts",
+    legacy.hostContractAtLeast("1.22", 1, 22) === true &&
+      legacy.hostContractAtLeast("1.21", 1, 22) === false &&
+      legacy.hostContractAtLeast("1.23", 1, 22) === true &&
+      legacy.hostContractAtLeast("2.0", 1, 22) === true &&
+      legacy.hostContractAtLeast("", 1, 22) === false,
+  );
+  const legacyCommands = [];
+  let toggledLegacy = 0;
+  const legacyActions = {
+    toggleProjectsCollapsed() { toggledLegacy++; },
+    openSettingsDialog() {},
+  };
+  const legacyCtx = {
+    AddCommand(spec) { legacyCommands.push(spec); return { Withdraw() {}, Refresh() {} }; },
+  };
+  let legacyThrew = false;
+  try {
+    legacy.registerContributions(legacyCtx, "1.21", legacyActions);
+  } catch (error) {
+    legacyThrew = true;
+  }
+  legacyCommands.find((c) => c.id === "toggle-projects").run();
+  check(
+    "contract 1.21 host registers commands and skips session.row menu safely",
+    !legacyThrew && legacyCommands.length === 2 && toggledLegacy === 1,
+    { legacyThrew, count: legacyCommands.length, toggledLegacy },
+  );
+}
+
+test("plugin behavior parity", () => {
+  console.log(results.join("\n"));
+  const failed = results.filter((r) => r.startsWith("FAIL"));
+  if (failed.length) throw new Error(failed.join("\n"));
+});

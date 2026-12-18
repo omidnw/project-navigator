@@ -1,0 +1,14 @@
+{
+  "name": "opencode-project-sidebar-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Project-grouped sidebar list GUI plugin for OpenCode Desktop",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests/plugin-actions.test.mjs"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "^2.6.4",
+    "typescript": "^7.1.2"
+  }
+}
