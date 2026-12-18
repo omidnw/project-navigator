@@ -234,10 +234,11 @@ function projectScrollControl(view: View, key: string, stores: Stores): UiNode {
     }),
   });
   if (value === "list") return select;
-  return ui.col({ key: key + "-wrap", w: "full", gap: 4 }, [
+  return ui.col({ key: key + "-wrap", w: 180, gap: 4, align: "end" }, [
     select,
     ui.text("Currently buggy: this mode cannot scroll the whole area. It will be fixed in a future update.", {
       key: key + "-tip",
+      w: "full",
       size: 11,
       color: "status-warning",
       wrap: true,
