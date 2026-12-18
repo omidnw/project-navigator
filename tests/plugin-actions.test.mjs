@@ -404,7 +404,7 @@ const dialogControls = () =>
 let settingsDialogNode = dialogSpec.render(view, {});
 const dialogTabNode = walk(settingsDialogNode).find((n) => n.kind === "tabs");
 const dialogLists = walk(settingsDialogNode).filter((n) => n.kind === "settingsList");
-check("settings dialog has Projects, Sessions and About tabs", walk(settingsDialogNode).some((n) => n.kind === "dialogHeader") && !!dialogTabNode && JSON.stringify(dialogTabNode.props.items.map((i) => [i.id, i.label, i.icon])) === JSON.stringify([["projects", "Projects", "folder"], ["sessions", "Sessions", "speech-bubble"], ["about", "About", "info"]]) && dialogTabNode.props.value === "projects" && dialogTabNode.props.variant === "pill" && dialogTabNode.props.size === "small" && dialogLists.length === 1 && dialogLists[0].props.key === "project-sidebar-settings-projects" && dialogLists[0].rows.length === 6, { tabs: dialogTabNode && dialogTabNode.props, lists: dialogLists.map((l) => [l.props.key, l.props.title, l.rows.length]) });
+check("settings dialog has Projects, Sessions and About tabs", walk(settingsDialogNode).some((n) => n.kind === "dialogHeader") && !!dialogTabNode && JSON.stringify(dialogTabNode.props.items.map((i) => [i.id, i.label, i.icon])) === JSON.stringify([["projects", "Projects", "folder"], ["sessions", "Sessions", "speech-bubble"], ["about", "About", "info"]]) && dialogTabNode.props.value === "projects" && dialogTabNode.props.variant === "pill" && dialogTabNode.props.size === "small" && dialogLists.length === 1 && dialogLists[0].props.key === "project-sidebar-settings-projects" && dialogLists[0].rows.length === 7, { tabs: dialogTabNode && dialogTabNode.props, lists: dialogLists.map((l) => [l.props.key, l.props.title, l.rows.length]) });
 dialogTabNode.props.onChange({ value: "sessions" });
 const sessionsTabNode = dialogSpec.render(view, {});
 const sessionsTabTabs = walk(sessionsTabNode).find((n) => n.kind === "tabs");
@@ -485,7 +485,8 @@ check("settings dialog tabs return to Projects", state["settings-tab"] === "proj
   check("settings modal falls back to stacked cards without ui.tabs", legacyLists.length === 4 && legacyLists.map((l) => l.props.title).join(",") === "Projects,Sessions,Updates,About", legacyLists.map((l) => [l.props.title, l.rows.length]));
 }
 const dialogControlNodes = nodesIn(dialogControls());
-check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 5 && dialogControlNodes.filter((c) => c.kind === "switch").length === 4 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, dialogControlNodes.map((c) => c.kind));
+const dialogScrollSelect = dialogControlNodes.find((c) => c.kind === "select" && c.props?.key === "project-sidebar-dialog-project-scroll-control");
+check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 6 && dialogControlNodes.filter((c) => c.kind === "switch").length === 4 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
 const headerSettingsButton = iconButton(render(), "project-sidebar-settings");
 check("header settings button exists", !!headerSettingsButton && headerSettingsButton.props.icon === "settings-gear" && headerSettingsButton.props.label === "Project sidebar settings", headerSettingsButton && headerSettingsButton.props);
 headerSettingsButton.props.onPress();
@@ -536,18 +537,18 @@ check("changing project limit resets Show more", state["project-limit"] === "6" 
 state["project-limit"] = "all";
 state["project-list-show-all"] = false;
 
-let sessLimitNode = dialogControls()[6];
+let sessLimitNode = dialogControls()[7];
 let sessLimitSelect = selectIn(sessLimitNode);
 const sessLimitOptions = sessLimitSelect.props.options || [];
 check("sessions per project default 3 with compact 3-15 presets", sessLimitSelect.props.value === "3" && sessLimitOptions.length === 6 && JSON.stringify(sessLimitOptions.map((o) => o.value)) === JSON.stringify(["3", "6", "9", "12", "15", "all"]), sessLimitSelect.props);
 await sessLimitSelect.props.onChange({ value: "bogus" });
 check("sessions per project rejects invalid", state["session-limit"] === "3", state["session-limit"]);
-sessLimitSelect = selectIn(dialogControls()[6]);
+sessLimitSelect = selectIn(dialogControls()[7]);
 await sessLimitSelect.props.onChange({ value: "9" });
 check("sessions per project validates option", state["session-limit"] === "9", state["session-limit"]);
 nextPrompt = "20";
-await customIn(dialogControls()[6]).props.onPress();
-const customSessSelect = selectIn(dialogControls()[6]);
+await customIn(dialogControls()[7]).props.onPress();
+const customSessSelect = selectIn(dialogControls()[7]);
 check("sessions custom prompt writes value shown via placeholder", state["session-limit"] === "20" && customSessSelect.props.value === "20" && customSessSelect.props.placeholder === "20 sessions" && customSessSelect.props.options.length === 6 && calls.prompt.title === "Custom sessions shown", { value: state["session-limit"], prompt: calls.prompt });
 state["session-limit"] = "1";
 state["expanded-projects"] = ["local::p1"];
@@ -566,7 +567,7 @@ tree = render();
 const sessionMoreAgain = walk(tree).find((n) => n.kind === "row" && /^more:/.test(n.props?.key || ""));
 check("session Show less collapses back to limit", JSON.stringify(state["show-all-projects"]) === JSON.stringify([]) && sessionOrder(tree).length === 1 && !!sessionMoreAgain, { showAll: state["show-all-projects"], order: sessionOrder(tree) });
 state["show-all-projects"] = ["local::p1"];
-await selectIn(dialogControls()[6]).props.onChange({ value: "6" });
+await selectIn(dialogControls()[7]).props.onChange({ value: "6" });
 check("changing session limit resets session Show more", state["session-limit"] === "6" && JSON.stringify(state["show-all-projects"]) === JSON.stringify([]), { limit: state["session-limit"], showAll: state["show-all-projects"] });
 state["session-limit"] = "3";
 state["expanded-projects"] = ["local::p1"];
@@ -599,15 +600,15 @@ opencodeActionsNode.props.onChange({ value: "above" });
 check("opencode actions selects above Projects", state["opencode-actions"] === "above" && dialogControls()[5].props.value === "above", state["opencode-actions"]);
 opencodeActionsNode.props.onChange({ value: "bogus" });
 check("opencode actions rejects invalid value", state["opencode-actions"] === "off", state["opencode-actions"]);
-let pinnedSectionNode = dialogControls()[7];
+let pinnedSectionNode = dialogControls()[8];
 check("pinned sessions section default off", pinnedSectionNode.kind === "switch" && pinnedSectionNode.props.checked === false, pinnedSectionNode && pinnedSectionNode.props);
 pinnedSectionNode.props.onChange({ checked: true });
-check("pinned sessions section switch writes store", state["pinned-session-section"] === true && dialogControls()[7].props.checked === true, state["pinned-session-section"]);
+check("pinned sessions section switch writes store", state["pinned-session-section"] === true && dialogControls()[8].props.checked === true, state["pinned-session-section"]);
 state["pinned-session-section"] = false;
-let sessionDragNode = dialogControls()[8];
+let sessionDragNode = dialogControls()[9];
 check("session drag handles default on", sessionDragNode.kind === "switch" && sessionDragNode.props.checked === true, sessionDragNode && sessionDragNode.props);
 sessionDragNode.props.onChange({ checked: false });
-check("session drag handles switch writes store", state["session-drag-handles"] === false && dialogControls()[8].props.checked === false, state["session-drag-handles"]);
+check("session drag handles switch writes store", state["session-drag-handles"] === false && dialogControls()[9].props.checked === false, state["session-drag-handles"]);
 state["session-drag-handles"] = true;
 
 // --- OpenCode action rows inside the plugin -------------------------------------------------
@@ -714,13 +715,13 @@ state["sort-mode"] = "running";
 check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
 const pageNode = settingsPages[0].render(view, {});
 const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
-check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 6 && pageLists[1].rows.length === 3 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.0.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
+check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 3 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.0.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
 const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
 const pageControlNodes = nodesIn(pageControls);
-check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 5 && pageControlNodes.filter((c) => c.kind === "switch").length === 4 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
+check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 6 && pageControlNodes.filter((c) => c.kind === "switch").length === 4 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
 const pagePlacementSelect = selectIn(pageControls[0]);
 check("settings page controls read stores", pagePlacementSelect.props.value === state.placement || pagePlacementSelect.props.value === "header", pagePlacementSelect.props.value);
-check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 9, settingsPages[0].entries);
+check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 10, settingsPages[0].entries);
 await selectIn(pageControls[1]).props.onChange({ value: "12" });
 check("settings page control writes store", state["project-limit"] === "12", state["project-limit"]);
 state["project-limit"] = "all";
@@ -1032,7 +1033,7 @@ tree = render();
 {
   const projectList = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "list");
   const rootSection = walk(tree).find((n) => n.kind === "col" && n.props && n.props.key === "project-sidebar");
-  check("projects section scrolls globally at its window-bound height", rootSection?.props?.scrollY === true && rootSection.props.maxH === 520 && rootSection.props.shrink === true && rootSection.props.minH === 0 && rootSection.props.stickBottom === false && projectList?.props?.scrollY === undefined && projectList?.props?.maxH === undefined, { root: rootSection && rootSection.props, list: projectList && projectList.props });
+  check("projects section scrolls globally at its window-bound height", rootSection?.props?.scrollY === true && rootSection.props.maxH === 380 && rootSection.props.shrink === true && rootSection.props.minH === 0 && rootSection.props.stickBottom === false && projectList?.props?.scrollY === undefined && projectList?.props?.maxH === undefined, { root: rootSection && rootSection.props, list: projectList && projectList.props });
   const sequence = projectList
     ? projectList.children
         .map((n) => {

@@ -16,6 +16,13 @@ export function openCodeActionsOrDefault(raw: string | undefined): OpenCodeActio
   return raw === "inside" || raw === "above" || raw === "below" ? raw : "off";
 }
 
+/** How the Projects section scrolls when its content exceeds the available space. */
+export type ProjectScrollMode = "window" | "list" | "full";
+
+export function projectScrollOrDefault(raw: string | undefined): ProjectScrollMode {
+  return raw === "list" || raw === "full" ? raw : "window";
+}
+
 /** Parses a "shown" setting ("all" or a positive count); fallback applies for invalid values. */
 export function parseShownLimit(raw: string | undefined, fallback: number | null): number | null {
   if (raw === "all") return null;

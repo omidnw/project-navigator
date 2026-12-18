@@ -73,4 +73,7 @@ name = "project-status-style"
 name = "project-list-show-all"
 
 [[stores]]
+name = "project-scroll"
+
+[[stores]]
 name = "update-state"

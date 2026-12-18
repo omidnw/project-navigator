@@ -94,6 +94,8 @@ All screenshots use the headless fixture's fake demo project and session data.
   Copy, Export, Pin, Mute, Hide, and Delete.
 - **OpenCode actions:** optionally render New session, Home, Search sessions, and Automations rows
   inside, below, or above Projects.
+- **Projects scroll:** choose **Whole section** (window-bound global scroll), **List only** (fixed
+  header, scrollable list), or **Full height (no scroll)** in Settings.
 - **Updates from GitHub:** the About tab and settings page show the plugin version and repository,
   **Check for updates** compares GitHub `main` with the installed commit, and **Update from GitHub**
   downloads, validates, and installs the latest `main` archive into the runtime plugin folder.
@@ -108,12 +110,12 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 
 | File | Purpose |
 | --- | --- |
-| `plugin.toml` | Manifest: id `project-sidebar`, version `1.0.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, twenty-three stores. |
+| `plugin.toml` | Manifest: id `project-sidebar`, version `1.0.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, twenty-four stores. |
 | `src/index.ts` | Entry: gets services/stores, connects session/tab/route signals and the minute tick, creates actions, registers native contributions and settings, attaches the slot at `sidebar.section` or `sidebar.footer` from the placement setting. |
 | `src/contributions.ts` | Host contract check, two palette commands with keybinds, and the four contract-1.22 `session.row` Pin/Unpin and Mute/Unmute menu contributions. |
-| `src/state.ts` | Typed service getters (`createServices`, including `Commands`) and the twenty-three persisted stores (`createStores`, including `update-state`). |
+| `src/state.ts` | Typed service getters (`createServices`, including `Commands`) and the twenty-four persisted stores (`createStores`, including `project-scroll` and `update-state`). |
 | `src/update.ts` | GitHub updater: checks `omidnw/project-navigator` `main` commit, downloads the matching codeload archive, validates and installs it into `~/.config/opencode/plugins/project-sidebar` (or `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`) with Unix and Windows scripts and backup/restore. |
-| `src/settings.ts` | Compact tabbed `Project sidebar settings` modal (`AddDialog` with `ui.dialogHeader` + `ui.tabs`: Projects, Sessions, About; the About tab carries Updates + About cards, with a stacked-card fallback when `ui.tabs` is absent) and dedicated `Project sidebar` settings page (`AddSettingsPage`) with stacked Projects, Sessions, Updates, and About cards, sharing the controls: Sidebar position, OpenCode actions, Projects shown, Project drag handles, Pinned projects section, Project status style, Sessions per project, Pinned sessions section, Session drag handles (native `ui.select` / `ui.switch` controls; Projects shown and Sessions per project use 3 / 6 / 9 / 12 / 15 presets, All, and a separate Custom button opening a prompt), plus Check for updates / Update from GitHub controls and the About card with author and contact links. |
+| `src/settings.ts` | Compact tabbed `Project sidebar settings` modal (`AddDialog` with `ui.dialogHeader` + `ui.tabs`: Projects, Sessions, About; the About tab carries Updates + About cards, with a stacked-card fallback when `ui.tabs` is absent) and dedicated `Project sidebar` settings page (`AddSettingsPage`) with stacked Projects, Sessions, Updates, and About cards, sharing the controls: Sidebar position, OpenCode actions, Projects scroll, Projects shown, Project drag handles, Pinned projects section, Project status style, Sessions per project, Pinned sessions section, Session drag handles (native `ui.select` / `ui.switch` controls; Projects shown and Sessions per project use 3 / 6 / 9 / 12 / 15 presets, All, and a separate Custom button opening a prompt), plus Check for updates / Update from GitHub controls and the About card with author and contact links. |
 | `src/constants.ts` | Limits, tile colors, tile image style, OpenCode favicon/ids, sort modes, group buckets, status ranks/labels/dot fills (including finished `status-success`), project status styles, hide choices and action modes. |
 | `src/format.ts` | Pure helpers: folder names, initials, relative times, fallback-title check, session keys, list/object utilities. |
 | `src/sessions.ts` | Session status ranking, hidden/reply rules, grouping into projects, project sorting. |
@@ -185,12 +187,13 @@ page). The card shows version `1.0.0` and links to
 With the default **Header** placement the plugin fills the `sidebar.section` slot. The host renders
 that section at the top of the sidebar contents (in the Sidebar / Side-tabs layout), above the
 built-in **New session / Home / Search sessions / Automations** actions and above the built-in
-**Pinned / Recent / Running** sections. The whole Projects section (header and list) expands to
-its natural height up to the available window space (`Windows.ParentBounds().height` minus a
-100 pt allowance, with a 620 pt fallback and a 200 pt minimum), then scrolls vertically as one
-container so tall expanded lists stay usable without a fixed 360 pt box. Clicking **Show N more**
-or showing all projects/sessions switches the section to sticky-bottom so the newly revealed rows
-are brought into view. Short lists keep their natural height. With **Footer** placement it fills
+**Pinned / Recent / Running** sections. The whole Projects section (header and list) expands to its natural height up to the available
+window space (`Windows.ParentBounds().height` minus a 240 pt allowance, with a 620 pt fallback and
+a 200 pt minimum), then scrolls vertically as one container so tall expanded lists stay usable
+without a fixed 360 pt box and stay inside the window even when native actions sit above the slot.
+The **Projects scroll** setting can switch to **List only** (fixed header, scrollable list) or
+**Full height (no scroll)**. Clicking **Show N more** or showing all projects/sessions switches the
+section to sticky-bottom so the newly revealed rows are brought into view. Short lists keep their natural height. With **Footer** placement it fills
 `sidebar.footer`, rendered below the native session list (the host caps that footer region at
 240 pt with its own scroll).
 
@@ -223,9 +226,10 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 - Expanded, pinned, sort, settings and "Show more"/"Show less" state lives in this plugin's own
   stores, not in OpenCode's native pinned sessions.
 - The Projects section expands to its natural height up to the window-bound cap (window height
-  minus a 100 pt allowance, with a 620 pt fallback and a 200 pt minimum) and then scrolls globally
+  minus a 240 pt allowance, with a 620 pt fallback and a 200 pt minimum) and then scrolls globally
   as one container; showing all projects/sessions switches it to sticky-bottom so the newly
-  revealed bottom is visible. Use **Projects shown** / **Sessions per project** in Settings to keep
+  revealed bottom is visible. **Projects scroll** lets you choose **Whole section**, **List only**,
+  or **Full height (no scroll)**. Use **Projects shown** / **Sessions per project** in Settings to keep
   the list compact; Footer placement is limited by the host's 240 pt footer slot.
 - Finished/unread tracking is in-memory for the plugin's lifetime: it observes working (`busy`) →
   finished (`idle`/`error`) transitions and clears a session's marker when it becomes the routed

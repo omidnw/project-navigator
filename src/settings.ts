@@ -1,7 +1,12 @@
 // Plugin settings: the dedicated Project sidebar page in Settings and the header settings modal.
 
 import ui from "@opencode/ui";
-import { openCodeActionsOrDefault, placementOrDefault, projectStatusStyleOrDefault } from "./constants";
+import {
+  openCodeActionsOrDefault,
+  placementOrDefault,
+  projectScrollOrDefault,
+  projectStatusStyleOrDefault,
+} from "./constants";
 import type { Stores } from "./state";
 import { createUpdater, PLUGIN_REPO_URL, PLUGIN_VERSION } from "./update";
 import type { UpdateActivity, Updater } from "./update";
@@ -74,6 +79,12 @@ const OPENCODE_ACTIONS_OPTIONS: UiSelectOption[] = [
   { value: "above", label: "Above Projects" },
 ];
 
+const PROJECT_SCROLL_OPTIONS: UiSelectOption[] = [
+  { value: "window", label: "Whole section" },
+  { value: "list", label: "List only" },
+  { value: "full", label: "Full height (no scroll)" },
+];
+
 const ABOUT_AUTHOR = "Omid Reza Keshtkar";
 const ABOUT_LINKEDIN = "https://www.linkedin.com/in/omid-reza-keshtkar/";
 const ABOUT_WEBSITE = "https://omidrezakeshtkar.dev";
@@ -87,6 +98,10 @@ const TEXTS = {
   opencodeActions: {
     title: "OpenCode actions",
     description: "New session, Home, Search, Automations in the plugin.",
+  },
+  projectScroll: {
+    title: "Projects scroll",
+    description: "Scroll the whole section, only the list, or keep full height.",
   },
   projectLimit: {
     title: "Projects shown",
@@ -208,6 +223,18 @@ function openCodeActionsControl(view: View, key: string, stores: Stores): UiNode
   });
 }
 
+function projectScrollControl(view: View, key: string, stores: Stores): UiNode {
+  const value = projectScrollOrDefault(stores.projectScroll.Get());
+  return ui.select({
+    key,
+    value,
+    options: PROJECT_SCROLL_OPTIONS,
+    onChange: view.Handler((event) => {
+      stores.projectScroll.Set(optionValue(event.value, PROJECT_SCROLL_OPTIONS, "window"));
+    }),
+  });
+}
+
 
 
 function booleanControl(view: View, key: string, label: string, checked: boolean, onChange: (checked: boolean) => void): UiNode {
@@ -258,6 +285,10 @@ function projectSettingsRows(view: View, stores: Stores, prefix: string, tools: 
     ui.settingsRow(
       { id: prefix + "-opencode-actions", ...TEXTS.opencodeActions },
       openCodeActionsControl(view, prefix + "-opencode-actions-control", stores),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-project-scroll", ...TEXTS.projectScroll },
+      projectScrollControl(view, prefix + "-project-scroll-control", stores),
     ),
   ];
 }
@@ -410,6 +441,7 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         stores.pinnedProjectSection.Version(),
         stores.projectStatusStyle.Version(),
         stores.opencodeActions.Version(),
+        stores.projectScroll.Version(),
         stores.sessionLimit.Version(),
         stores.pinnedSessionSection.Version(),
         stores.sessionDragHandles.Version(),
@@ -501,6 +533,11 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         id: "project-sidebar-page-opencode-actions",
         ...TEXTS.opencodeActions,
         keywords: "opencode actions new session home search automations sidebar buttons above below off",
+      },
+      {
+        id: "project-sidebar-page-project-scroll",
+        ...TEXTS.projectScroll,
+        keywords: "projects scroll scrollbar list window section full height cap",
       },
       { id: "project-sidebar-page-session-limit", ...TEXTS.sessionLimit, keywords: "sessions count limit shown rows" },
       {

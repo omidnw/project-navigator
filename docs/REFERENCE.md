@@ -139,12 +139,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     the Projects header (and stays visible while the list is collapsed). It opens the native
     **Project sidebar settings** modal (`ctx.AddDialog` + `Dialog.Open("settings")`) with a compact
     three-tab bar (**Projects**, **Sessions**, **About**) built with `ui.tabs`; only the active
-    tab's cards are shown, so the modal height is 480×613 on Projects, 480×377 on Sessions, and
+    tab's cards are shown, so the modal height is 480×709 on Projects, 480×377 on Sessions, and
     480×382 on About (Updates + About cards) at default sizes with no scrollbar. The active tab is
     remembered in a memory store (`settings-tab`), and hosts without `ui.tabs` fall back to the
     stacked cards. Changing a control updates its store and the sidebar live.
   - A dedicated **Project sidebar** page also exists in Settings (navigation icon `sidebar`,
-    search entries for all nine settings) with the same **Projects**, **Sessions**, **Updates**, and
+    search entries for all ten settings) with the same **Projects**, **Sessions**, **Updates**, and
     **About** cards stacked for the full-page layout. The old rows under **Settings → Plugins**
     were removed so the settings are not buried there.
   - **Projects** card:
@@ -167,6 +167,9 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     - **OpenCode actions** (`opencode-actions`, default **Off**): **Off**, **Inside Projects**
       (under the Projects header, above the list), **Below Projects**, or **Above Projects** for the
       plugin-rendered New session / Home / Search sessions / Automations rows.
+    - **Projects scroll** (`project-scroll`, default **Whole section**): **Whole section** (global
+      window-bound section scroll), **List only** (fixed header, 360 pt scrollable list), or
+      **Full height (no scroll)**.
   - **Sessions** card:
     - **Sessions per project** (`session-limit`): compact **3 / 6 / 9 / 12 / 15 sessions** presets
       (default 3) and **All sessions** in the select, plus a **Custom** button beside it for any
@@ -199,16 +202,19 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/plugins/project-sidebar`, and restores the
     backup on copy failure. Success stores `installedCommit` and shows a toast; failures show inline
     error text and an error toast. Requires manifest capabilities `network` and `process`.
-- **Window-bound global scroll with sticky-bottom Show all**: the Projects section root (header,
-  list, and optional OpenCode actions) grows to its natural height up to
-  `maxH = max(200, windowHeight - 100)` using `Windows.ParentBounds().height`, with a 620 pt window
-  fallback (520 pt max height) when headless or unavailable, then scrolls vertically as one
-  container (`scrollY: true`). When **Show N more** / Show all projects or sessions is active, the
-  root uses key `project-sidebar-show-all:...` plus `stickBottom: true` so the newly mounted section
-  scrolls to the revealed bottom; collapsing Show all returns to the top-anchored `project-sidebar`
-  key. Short sections keep their natural height and no fixed 360 pt box is imposed. Requires the
-  `windows` manifest capability for the actual window height; the conservative fallback keeps the
-  section inside typical windows and still scrolls when content exceeds 520 pt.
+- **Projects scrolling modes**: **Whole section** (`project-scroll = "window"`, default) makes the
+  Projects section root (header, list, and optional OpenCode actions) grow to its natural height up
+  to `maxH = max(200, windowHeight - 240)` using `Windows.ParentBounds().height`, with a 620 pt
+  window fallback (380 pt max height) when headless or unavailable, then scroll vertically as one
+  container (`scrollY: true`). The 240 pt allowance covers Tabs layouts where native sidebar actions
+  above the slot put the plugin header at y≈191. **List only** (`"list"`) keeps the header fixed and
+  scrolls the list in a 360 pt box with its own show-all key and `stickBottom`; **Full height**
+  (`"full"`) renders both with no scroll container. When **Show N more** / Show all projects or
+  sessions is active in the scrollable modes, the scrolling container uses a show-all key plus
+  `stickBottom: true` so the newly mounted section scrolls to the revealed bottom; collapsing Show
+  all returns to the top-anchored key. Requires the `windows` manifest capability for the actual
+  window height; the conservative fallback keeps the section inside typical windows and scrolls
+  when content exceeds 380 pt.
 - **Collapse the whole list** by clicking the **Projects** title in the header (`projects-collapsed`
   store). The header carries the app's folder icon beside the title (matching the Projects name);
   while collapsed the sliders button hides (the settings button stays visible), and reopening
@@ -256,11 +262,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   workspace copy.
 - Headless scroll check on 2.6.4 stable (`new-navigation-busy`, 1400×900, all six projects
   expanded): the Projects section expands naturally to 605 pt (header y=70, lumen y=99) inside the
-  520 pt fallback max height and scrolls globally as one container — wheel scrolling moved the
-  header from y=70 to y=-15 and lumen from y=99 to y=14 while the native actions stayed fixed at
-  y=588. Showing all sessions remounted the root as `project-sidebar-show-all:...` with
-  `stickBottom: true`, scrolling to the bottom (lumen y=-189, atlas-cli y=527, native actions still
-  at y=588).
+  380 pt fallback max height and scrolls globally as one container. In Tabs layout
+  (`sidebar-manual`, plugin header y=191), wheel scrolling over the expanded list moved the header
+  from y=191 to y=31 and lumen from y=220 to y=60 while native actions stayed fixed (New session
+  y=58), confirming the 240 pt allowance keeps the whole section scrollable inside the window.
+  Showing all sessions remounts the root as `project-sidebar-show-all:...` with `stickBottom: true`,
+  scrolling to the bottom.
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
   version `1.0.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
