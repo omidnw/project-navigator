@@ -2,7 +2,7 @@ id = "project-sidebar"
 name = "Project sidebar"
 version = "1.0.0"
 contract = "1.22"
-description = "Project list in the sidebar with OpenCode project icons, expandable sessions, sort options, pinning, and context menus"
+description = "Project list in the sidebar with project icons, expandable sessions, sorting, pinning, and context menus. Update button: Project sidebar settings -> About (or Settings -> Project sidebar -> Updates)."
 entry = "src/index.ts"
 capabilities = ["server-write", "workspace-write", "network", "process", "windows"]
 

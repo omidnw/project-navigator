@@ -225,14 +225,24 @@ function openCodeActionsControl(view: View, key: string, stores: Stores): UiNode
 
 function projectScrollControl(view: View, key: string, stores: Stores): UiNode {
   const value = projectScrollOrDefault(stores.projectScroll.Get());
-  return ui.select({
+  const select = ui.select({
     key,
     value,
     options: PROJECT_SCROLL_OPTIONS,
     onChange: view.Handler((event) => {
-      stores.projectScroll.Set(optionValue(event.value, PROJECT_SCROLL_OPTIONS, "window"));
+      stores.projectScroll.Set(optionValue(event.value, PROJECT_SCROLL_OPTIONS, "list"));
     }),
   });
+  if (value === "list") return select;
+  return ui.col({ key: key + "-wrap", w: "full", gap: 4 }, [
+    select,
+    ui.text("Currently buggy: this mode cannot scroll the whole area. It will be fixed in a future update.", {
+      key: key + "-tip",
+      size: 11,
+      color: "status-warning",
+      wrap: true,
+    }),
+  ]);
 }
 
 

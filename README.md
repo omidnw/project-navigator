@@ -94,8 +94,9 @@ All screenshots use the headless fixture's fake demo project and session data.
   Copy, Export, Pin, Mute, Hide, and Delete.
 - **OpenCode actions:** optionally render New session, Home, Search sessions, and Automations rows
   inside, below, or above Projects.
-- **Projects scroll:** choose **Whole section** (window-bound global scroll), **List only** (fixed
-  header, scrollable list), or **Full height (no scroll)** in Settings.
+- **Projects scroll:** choose **List only** (default, fixed header with a 360 pt scrollable list),
+  **Whole section** (window-bound global scroll), or **Full height (no scroll)** in Settings.
+  Non-list modes show a tip that whole-area scrolling currently has a bug and will be fixed later.
 - **Updates from GitHub:** the About tab and settings page show the plugin version and repository,
   **Check for updates** compares GitHub `main` with the installed commit, and **Update from GitHub**
   downloads, validates, and installs the latest `main` archive into the runtime plugin folder.
@@ -126,7 +127,7 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/view.ts` | UI composition of the Projects header, project and session rows, finished-unread indicators before project names, status colors, hover action overlays (New session, Pin, drag grips), pinned-session section headings, project/session Show N more and session Show less buttons, limits and list sections. |
 | `icons/pin.svg`, `icons/sessions-stack.svg` | Plugin icons: the pushpin (`pin` is not built in) and the Home/sessions-stack glyph matching OpenCode's sidebar action. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (230 checks) covering menus, settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (231 checks) covering menus, settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `docs/REFERENCE.md` | Detailed behavior, settings, gestures, and the full verification history moved out of the README. |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
@@ -181,21 +182,24 @@ page). The card shows version `1.0.0` and links to
   sync the install; after updating, matching commits show **Up to date**.
 - OpenCode may ask you to reload or approve the updated plugin files after an update. The update
   requires the `network` and `process` capabilities declared in `plugin.toml`.
+- The plugin description shown on OpenCode's **Settings → Extensions → Plugins** page also says
+  where the update controls are: **Project sidebar settings → About** or **Settings → Project
+  sidebar → Updates**.
 
 ## Where it appears, and why it does not replace the native list
 
 With the default **Header** placement the plugin fills the `sidebar.section` slot. The host renders
 that section at the top of the sidebar contents (in the Sidebar / Side-tabs layout), above the
 built-in **New session / Home / Search sessions / Automations** actions and above the built-in
-**Pinned / Recent / Running** sections. The whole Projects section (header and list) expands to its natural height up to the available
-window space (`Windows.ParentBounds().height` minus a 240 pt allowance, with a 620 pt fallback and
-a 200 pt minimum), then scrolls vertically as one container so tall expanded lists stay usable
-without a fixed 360 pt box and stay inside the window even when native actions sit above the slot.
-The **Projects scroll** setting can switch to **List only** (fixed header, scrollable list) or
-**Full height (no scroll)**. Clicking **Show N more** or showing all projects/sessions switches the
-section to sticky-bottom so the newly revealed rows are brought into view. Short lists keep their natural height. With **Footer** placement it fills
-`sidebar.footer`, rendered below the native session list (the host caps that footer region at
-240 pt with its own scroll).
+**Pinned / Recent / Running** sections. **Projects scroll** defaults to **List only**, which keeps
+the Projects header fixed and scrolls the project list in a 360 pt box, so tall expanded lists stay
+usable inside the window. **Whole section** (window-bound global scroll; `Windows.ParentBounds().height`
+minus a 240 pt allowance with a 620 pt fallback) and **Full height (no scroll)** are also available
+but currently show a tip that whole-area scrolling has a known bug and will be fixed in a future
+update. Clicking **Show N more** or showing all projects/sessions switches the scrollable container
+to sticky-bottom so the newly revealed rows are brought into view. Short lists keep their natural
+height. With **Footer** placement it fills `sidebar.footer`, rendered below the native session list
+(the host caps that footer region at 240 pt with its own scroll).
 
 In the Sidebar list layout the host draws the **New session / Home / Search sessions / Automations**
 actions inside the native `sidebar-list` region that follows `sidebar.section`; Unread/Recent/Running
@@ -225,12 +229,12 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   `ProjectIcon` discovery refreshed every minute and on session events.
 - Expanded, pinned, sort, settings and "Show more"/"Show less" state lives in this plugin's own
   stores, not in OpenCode's native pinned sessions.
-- The Projects section expands to its natural height up to the window-bound cap (window height
-  minus a 240 pt allowance, with a 620 pt fallback and a 200 pt minimum) and then scrolls globally
-  as one container; showing all projects/sessions switches it to sticky-bottom so the newly
-  revealed bottom is visible. **Projects scroll** lets you choose **Whole section**, **List only**,
-  or **Full height (no scroll)**. Use **Projects shown** / **Sessions per project** in Settings to keep
-  the list compact; Footer placement is limited by the host's 240 pt footer slot.
+- **Projects scroll** defaults to **List only** (header fixed, 360 pt scrollable list; showing all
+  switches the list to sticky-bottom). **Whole section** (window-bound global scroll, allowance
+  240 pt, fallback 620 pt window) and **Full height (no scroll)** remain selectable but currently
+  show a tip that whole-area scrolling has a bug and will be fixed in a future update. Use
+  **Projects shown** / **Sessions per project** in Settings to keep the list compact; Footer
+  placement is limited by the host's 240 pt footer slot.
 - Finished/unread tracking is in-memory for the plugin's lifetime: it observes working (`busy`) →
   finished (`idle`/`error`) transitions and clears a session's marker when it becomes the routed
   session or is opened from the plugin; the plugin API does not expose host read/unread marks, so
@@ -264,7 +268,7 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 ## Verification
 
 - `bun run typecheck` passes.
-- `bun test` passes **230/230** checks, including contract 1.21 compatibility, security guards,
+- `bun test` passes **231/231** checks, including contract 1.21 compatibility, security guards,
   and mocked GitHub check/update/error flows.
 - Headless checks on OpenCode 2.6.4 stable and Dev cover commands and native menus, compact
   settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, the
