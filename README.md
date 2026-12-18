@@ -13,6 +13,22 @@ load a newer minor contract with one warning, commands still register, and the n
 host-menu contribution is skipped. It requests `server-write` (Rename and Delete session) and
 `workspace-write` (the Save-As dialog for Export); everything else is UI and read-only.
 
+## Why this plugin
+
+OpenCode Desktop's navigation consolidation in
+[#71934](https://github.com/anomalyco/opencode/pull/71934) removed the legacy sidebar, Inbox
+layout, and old tab-group/settings paths, leaving **Tabs (Top or Side)** and the new **Sidebar
+list** as the only navigation.
+[#71992](https://github.com/anomalyco/opencode/pull/71992) followed up by restoring **Tabs + Top**
+as the default after the consolidation accidentally carried over the experimental sidebar
+defaults.
+
+The new sidebar is built around a session list, and the PR discussion pushed back on losing
+project-oriented navigation and on sidebar rows showing session titles without project context.
+This plugin was added to restore that project-first view inside the native sidebar: projects stay
+visible as rows with their icons, status indicators, pinning and ordering, and each project
+expands to its sessions while OpenCode's own tabs and session list remain in place.
+
 ## Screenshots
 
 All screenshots use the headless fixture's fake demo project and session data.
@@ -84,9 +100,10 @@ All screenshots use the headless fixture's fake demo project and session data.
   blue. A session transitioning working (`busy`) → finished while unopened/unread keeps the
   finished marker until it is routed or opened from the plugin.
 - Shows **3 sessions** per project by default (3 / 6 / 9 / 12 / 15 presets or a custom whole
-  number in Settings), then a **Show N more** button (`show-all-projects` store). Projects behave
-  the same way with 3 / 6 / 9 / 12 / 15 presets, a custom whole number, and a **Show N more** button
-  for hidden projects.
+  number in Settings), then a **Show N more** button (`show-all-projects` store). When expanded,
+  a **Show less** button below the last session collapses the list back to the configured limit.
+  Projects behave the same way with 3 / 6 / 9 / 12 / 15 presets, a custom whole number, and a
+  **Show N more** button for hidden projects.
 - Click a session row to open or focus it in a tab (`Tabs.Open`).
 - **List options** with the rightmost sliders button in the Projects header (the app's native
   nested menu via `Menu.OpenAsync` at anchor `project-sidebar-sort`, mirroring the sidebar List
@@ -200,7 +217,8 @@ All screenshots use the headless fixture's fake demo project and session data.
     - **Sessions per project** (`session-limit`): compact **3 / 6 / 9 / 12 / 15 sessions** presets
       (default 3) and **All sessions** in the select, plus a **Custom** button beside it for any
       whole number (1-999), shown via the select placeholder. Extra sessions stay behind **Show N
-      more**; changing the limit resets Show more.
+      more**; expanding shows **Show less**, which collapses the list back to the limit; changing
+      the limit resets Show more.
     - **Pinned sessions section** (`pinned-session-section`, default off): when on, expanded
       projects show a **Pinned** heading (with count) above their pinned sessions, then a
       **Sessions** heading (with count) above the rest of the sessions.
@@ -274,10 +292,10 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/projects.ts` | Project API types, OpenCode's `ProjectIcon::source` precedence, color hashing, `GET /api/project` reads. |
 | `src/menus.ts` | Pure menu builders for the List options menu, and session, project and header right-click menus. |
 | `src/actions.ts` | Imperative actions: menu opening, new-session draft tabs, session progress sync/open-read clearing, Rename/Export/Delete requests, Copy/Reveal, pin/mute/hide/show-all (projects and sessions) and store toggles. |
-| `src/view.ts` | UI composition of the Projects header, project and session rows, finished-unread indicators before project names, status colors, hover action overlays (New session, Pin, drag grips), pinned-session section headings, project/session Show N more buttons, limits and list sections. |
+| `src/view.ts` | UI composition of the Projects header, project and session rows, finished-unread indicators before project names, status colors, hover action overlays (New session, Pin, drag grips), pinned-session section headings, project/session Show N more and session Show less buttons, limits and list sections. |
 | `icons/pin.svg`, `icons/sessions-stack.svg` | Plugin icons: the pushpin (`pin` is not built in) and the Home/sessions-stack glyph matching OpenCode's sidebar action. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (210 checks) covering menus, settings tabs, About links, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (212 checks) covering menus, settings tabs, About links, limits, drag/drop, progress dots, commands, native `session.row` items, OpenCode action rows, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
 | `.gitignore` | Excludes `node_modules/`, `.DS_Store`, and the local update-check baseline. |
@@ -350,8 +368,8 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   connected or lists no icon, the letter tile is shown instead. The plugin does not scan project
   folders itself — it relies on the server's `ProjectIcon` discovery refreshed every minute and
   on session events.
-- Expanded, pinned, sort, settings and "Show more" state lives in this plugin's own stores, not in
-  OpenCode's native pinned sessions.
+- Expanded, pinned, sort, settings and "Show more"/"Show less" state lives in this plugin's own
+  stores, not in OpenCode's native pinned sessions.
 - The Projects section grows with its content instead of filling a measured leftover height (the
   slot API exposes no window or sidebar size). Use **Projects shown** / **Sessions per project** in
   Settings to keep the list compact; Footer placement is limited by the host's 240 pt footer slot.
@@ -405,13 +423,14 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (210 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (212 checks) now also covers command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
   updates, `hostContractAtLeast` parsing, the settings tab bar and tab switching (Projects, Sessions,
   About) with the legacy stacked-card fallback, the OpenCode actions setting/select and rendered
   inside/below/above/off rows with host-command and active-route checks, the About card with the
-  author, LinkedIn, website, and mailto feedback links plus their external-open handler, and a
-  simulated contract 1.21 host (no `AddMenuItem`): commands register and no exception is raised.
+  author, LinkedIn, website, and mailto feedback links plus their external-open handler, session
+  Show more / Show less expansion and collapse, and a simulated contract 1.21 host (no
+  `AddMenuItem`): commands register and no exception is raised.
   The installed folder matches the workspace copy.
 - The source keeps compatibility with older contract 1.21 hosts via runtime checks
   (`typeof ctx.AddCommand`, `typeof ctx.AddMenuItem`, and `plugin.contract` minor-version gating);
@@ -468,7 +487,7 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   moved the project to the top, Expand sessions opened the project, header Hide projects collapsed
   the list, Delete opened the confirm dialog, Rename opened the prompt with the current title, and
   Export surfaced the expected "Server local is not connected" error toast in the fixture.
-- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 210/210
+- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 212/212
   checks: menu structure (session, project, header and List options with all submenus),
   PATCH/DELETE/export requests and options, export Save-As name and content, Copy actions,
   pin/mute/hide stores, hidden filtering and until-reply hiding, all-hidden recovery, project
@@ -485,7 +504,8 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   project-status-style validation, Projects shown / Sessions per project compact 3 / 6 / 9 / 12 /
   15 presets + All + separate Custom button, custom prompt writes and invalid-number toast
   rejection, custom value shown via select placeholder, project/session limit slicing with working
-  Show N more buttons and Show more reset on limit change, live Withdraw/re-Add slot switching
+  Show N more buttons, session Show less collapse back to the limit, and Show more reset on limit
+  change, live Withdraw/re-Add slot switching
   between `sidebar.section` and
   `sidebar.footer`, hover-only project
   action overlay with New session opening a draft tab, custom pinned project and session ordering,
@@ -541,7 +561,9 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   projects shown" with initial 3; confirming left 3 project rows (lumen, harbor, tidepool) with a
   "Show 3 more" button, and clicking it revealed all 6 projects and removed the button. The
   Sessions per project selector shows the same 6 fully visible options with default 3 sessions and
-  its own Custom button; session Show more is covered in the harness.
+  its own Custom button; on 2.6.4 stable and Dev, expanding lumen showed its fourth session and a
+  **Show less** button, and pressing **Show less** restored the three-session limit with **Show 1
+  more** back in place. The Bun harness covers both transitions.
 - Headless new-action checks on Dev 0.0.0-dev-1491 and 2.6.3 stable: the project row hover overlay
   renders `[New session][drag grip (pinned only)][Pin]` with 4-pt gaps; clicking New session on
   tidepool opened a draft tab showing "New session" and `/Users/demo/code/tidepool`. The pinned

@@ -450,6 +450,12 @@ check("session limit caps rows + Show more button", sessionOrder(tree).length ==
 sessionMore.props.onPress();
 tree = render();
 check("session Show more reveals remaining sessions", (state["show-all-projects"] || []).includes("local::p1") && sessionOrder(tree).length === 2, sessionOrder(tree));
+const sessionLess = walk(tree).find((n) => n.kind === "row" && n.props?.key === "less:local::p1");
+check("session Show less button appears when expanded", !!sessionLess && sessionLess.props.role === "button" && walk(sessionLess).some((n) => n.kind === "text" && n.content === "Show less"), sessionLess && sessionLess.props);
+sessionLess.props.onPress();
+tree = render();
+const sessionMoreAgain = walk(tree).find((n) => n.kind === "row" && /^more:/.test(n.props?.key || ""));
+check("session Show less collapses back to limit", JSON.stringify(state["show-all-projects"]) === JSON.stringify([]) && sessionOrder(tree).length === 1 && !!sessionMoreAgain, { showAll: state["show-all-projects"], order: sessionOrder(tree) });
 state["show-all-projects"] = ["local::p1"];
 await selectIn(dialogControls()[6]).props.onChange({ value: "6" });
 check("changing session limit resets session Show more", state["session-limit"] === "6" && JSON.stringify(state["show-all-projects"]) === JSON.stringify([]), { limit: state["session-limit"], showAll: state["show-all-projects"] });

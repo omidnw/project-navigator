@@ -662,6 +662,29 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
             ),
           );
         }
+        if (full && sessionLimit != null && group.sessions.length > sessionLimit) {
+          children.push(
+            ui.row(
+              {
+                key: "less:" + group.key,
+                role: "button",
+                label: "Show less sessions in " + group.name,
+                h: 26,
+                w: "full",
+                pl: 8,
+                pr: 8,
+                gap: 6,
+                align: "center",
+                radius: 6,
+                hover: "surface-hover",
+                press: "surface-press",
+                hoverTransition: "instant",
+                onPress: view.Handler(() => actions.toggleShowAll(group)),
+              },
+              [ui.text("Show less", { size: 12, color: "text-weak" })],
+            ),
+          );
+        }
       }
       return ui.col({ key: "group:" + group.key, w: "full", gap: 1 }, children);
     };
