@@ -3,7 +3,7 @@
 // the installed plugin folder (`~/.config/opencode/plugins/project-sidebar` or
 // `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`).
 
-export const PLUGIN_VERSION = "1.0.0";
+export const PLUGIN_VERSION = "1.1.0";
 export const PLUGIN_REPO_URL = "https://github.com/omidnw/project-navigator";
 
 const REPO_OWNER = "omidnw";
@@ -36,6 +36,7 @@ export interface Updater {
   status(): UpdateStatus;
   activity(): UpdateActivity;
   busy(): boolean;
+  canInstall(): boolean;
 }
 
 interface LatestCommit {
@@ -46,7 +47,7 @@ interface LatestCommit {
 
 export interface UpdaterDeps {
   http: HttpService;
-  process: ProcessService;
+  process?: ProcessService | null;
   app: AppService;
   toast: ToastService;
   state: StoreValue<UpdateState>;
@@ -77,7 +78,7 @@ grep -q '^id = "project-sidebar"' extract/plugin.toml
 mkdir -p staging
 cp -R extract/src staging/src
 if [ -d extract/icons ]; then cp -R extract/icons staging/icons; fi
-for file in plugin.toml package.json tsconfig.json README.md; do
+for file in plugin.toml package.json tsconfig.json README.md CHANGELOG.md; do
   if [ -f "extract/$file" ]; then cp "extract/$file" "staging/$file"; fi
 done
 target="\${OPENCODE_CONFIG_DIR:-\$HOME/.config/opencode}/plugins/project-sidebar"
@@ -102,7 +103,7 @@ if (-not (Select-String -Path 'extract\\plugin.toml' -Pattern '^id = "project-si
 New-Item -ItemType Directory staging | Out-Null
 Copy-Item -Recurse 'extract\\src' 'staging\\src'
 if (Test-Path 'extract\\icons') { Copy-Item -Recurse 'extract\\icons' 'staging\\icons' }
-foreach ($file in 'plugin.toml', 'package.json', 'tsconfig.json', 'README.md') {
+foreach ($file in 'plugin.toml', 'package.json', 'tsconfig.json', 'README.md', 'CHANGELOG.md') {
   if (Test-Path "extract\\$file") { Copy-Item "extract\\$file" "staging\\$file" }
 }
 $base = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.config\\opencode' }
@@ -120,8 +121,11 @@ try {
 Write-Output $target`;
 
 export function createUpdater(deps: UpdaterDeps): Updater {
-  const { http, process, app, toast, state, activity, platform } = deps;
+  const { http, app, toast, state, activity, platform } = deps;
+  const process = deps.process || null;
   const now = deps.now || (() => new Date());
+
+  const canInstall = (): boolean => !!process && typeof process.RunAsync === "function";
 
   const busy = (): boolean => {
     const phase = activity.Get()?.phase || "idle";
@@ -189,8 +193,8 @@ export function createUpdater(deps: UpdaterDeps): Updater {
       }
       const saved = await app.WriteDataFileAsync("project-sidebar-update.tar.gz", archive.bytes, { temp: true });
       if (!saved || !saved.ok) throw new Error((saved && saved.error) || "could not save the update archive");
-      if (!process || typeof process.RunAsync !== "function") {
-        throw new Error("this host cannot run the update installer");
+      if (!canInstall() || !process) {
+        throw new Error("Update from GitHub is available in OpenCode Desktop.");
       }
       const windows = platform === "windows";
       const run = await process.RunAsync({
@@ -257,5 +261,6 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     status,
     activity: () => activity.Get() || { phase: "idle" },
     busy,
+    canInstall,
   };
 }

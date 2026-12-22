@@ -14,6 +14,7 @@ import { renderSidebar } from "./view";
 export default plugin.defineWindow((ctx) => {
   const services = createServices(ctx);
   const stores = createStores(ctx);
+  const searchEditor = typeof ctx.CreateEditor === "function" ? ctx.CreateEditor("") : null;
 
   const platform = String(services.app.Platform || "");
   const revealLabel =
@@ -40,7 +41,16 @@ export default plugin.defineWindow((ctx) => {
   };
   task.delay(60, minuteTick);
 
-  const actions = createActions({ services, stores, changed, revealLabel });
+  const actions = createActions({ services, stores, changed, revealLabel, searchEditor });
+  if (searchEditor) {
+    searchEditor.Changed.Connect(() => {
+      actions.searchQueryChanged();
+      changed.Fire();
+    });
+    searchEditor.KeyPressed.Connect((key) => {
+      if (key === "Escape") actions.closeProjectSearch();
+    });
+  }
   registerContributions(ctx, String(plugin.contract || ""), actions);
   registerSettings(ctx, stores);
 
@@ -54,7 +64,7 @@ export default plugin.defineWindow((ctx) => {
     projectsSlot = ctx.AddSlot({
       id: "projects",
       at: placement === "footer" ? "sidebar.footer" : "sidebar.section",
-      render: (view) => renderSidebar(view, { services, stores, actions, changed }),
+      render: (view) => renderSidebar(view, { services, stores, actions, changed, searchEditor }),
     });
   };
   stores.placement.Changed.Connect(() => attachSlot());

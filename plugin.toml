@@ -1,8 +1,8 @@
 id = "project-sidebar"
 name = "Project sidebar"
-version = "1.0.0"
+version = "1.1.0"
 contract = "1.22"
-description = "Project list in the sidebar with project icons, expandable sessions, sorting, pinning, and context menus. Update button: Project sidebar settings -> About (or Settings -> Project sidebar -> Updates)."
+description = "Project-first sidebar list for OpenCode Desktop and Web with project icons, expandable sessions, older-session search, automatic project merging, managed-session filtering, sorting, pinning, and context menus. Update controls: Project sidebar settings -> About (or Settings -> Project sidebar -> Updates)."
 entry = "src/index.ts"
 capabilities = ["server-write", "workspace-write", "network", "process", "windows"]
 
@@ -77,3 +77,9 @@ name = "project-scroll"
 
 [[stores]]
 name = "update-state"
+
+[[stores]]
+name = "collapsed-sections"
+
+[[stores]]
+name = "show-managed-sessions"

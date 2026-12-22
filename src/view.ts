@@ -19,7 +19,7 @@ import {
 } from "./constants";
 import { initialOf, plainObject, sessionKeyOf, stringList, timeAgo } from "./format";
 import { applyProject, projectInfos } from "./projects";
-import { groupSessions, hiddenCount, projectBucket, sortProjects, statusOf, updatedOf, visibleSessions } from "./sessions";
+import { groupHasKey, groupSessions, groupStoredKey, hiddenCount, isHiddenSpec, isManagedSession, projectBucket, sortProjects, statusOf, updatedOf, visibleSessions } from "./sessions";
 import type { HiddenMap, ProjectGroup } from "./sessions";
 import type { Actions } from "./actions";
 import type { Services, Stores } from "./state";
@@ -29,6 +29,7 @@ export interface RenderDeps {
   stores: Stores;
   actions: Actions;
   changed: ScriptSignal<[]>;
+  searchEditor?: Editor | null;
 }
 
 const present = (nodes: Array<UiNode | null | undefined>): UiNode[] => nodes.filter((node): node is UiNode => node != null);
@@ -80,23 +81,60 @@ const dragGrip = (spec: { key: string; group: string; data: string; label: strin
     ),
   ]);
 
-const sessionSectionHeading = (key: string, groupKey: string, title: string, count: number): UiNode =>
+const NESTED_INSET = 26;
+
+const sectionHeading = (
+  view: View,
+  key: string,
+  title: string,
+  count: number,
+  collapsed: boolean,
+  pl: number,
+  onPress: () => void,
+): UiNode =>
   ui.row(
-    { key: "session-section:" + key + ":" + groupKey, w: "full", h: 24, pl: 8, pr: 8, gap: 4, align: "center" },
+    {
+      key,
+      role: "button",
+      label: title + ", " + count + (collapsed ? ", collapsed" : ", expanded"),
+      help: (collapsed ? "Show " : "Hide ") + title,
+      w: "full",
+      h: 24,
+      pl,
+      pr: 8,
+      gap: 4,
+      align: "center",
+      radius: 6,
+      hover: "surface-hover",
+      press: "surface-press",
+      hoverTransition: "instant",
+      onPress: view.Handler(() => onPress()),
+    },
     [
       ui.text(title, { key: "label", size: 12, weight: "medium", color: "text-muted", tracking: 0.2, grow: 1 }),
       ui.text(String(count), { key: "count", size: 11, color: "text-faint", tabular: true }),
     ],
   );
 
-const projectSectionHeading = (key: string, title: string, count: number): UiNode =>
-  ui.row(
-    { key: "project-section:" + key, w: "full", h: 24, pl: 8, pr: 8, gap: 4, align: "center" },
-    [
-      ui.text(title, { key: "label", size: 12, weight: "medium", color: "text-muted", tracking: 0.2, grow: 1 }),
-      ui.text(String(count), { key: "count", size: 11, color: "text-faint", tabular: true }),
-    ],
-  );
+const sessionSectionHeading = (
+  view: View,
+  key: string,
+  groupKey: string,
+  title: string,
+  count: number,
+  collapsed: boolean,
+  onPress: () => void,
+): UiNode =>
+  sectionHeading(view, "session-section:" + key + ":" + groupKey, title, count, collapsed, NESTED_INSET, onPress);
+
+const projectSectionHeading = (
+  view: View,
+  key: string,
+  title: string,
+  count: number,
+  collapsed: boolean,
+  onPress: () => void,
+): UiNode => sectionHeading(view, "project-section:" + key, title, count, collapsed, 8, onPress);
 
 const projectTile = (group: ProjectGroup, images: Services["images"]): UiNode => {
   const letter = (key: string): UiNode =>
@@ -150,13 +188,14 @@ const openCodeActionRow = (
   );
 
 export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
-  const { services, stores, actions, changed } = deps;
+  const { services, stores, actions, changed, searchEditor } = deps;
 
   const rawSessions = services.sessions.List({ server: "*" });
   const rawTopLevel = (Array.isArray(rawSessions) ? rawSessions : []).filter((session) => session && !session.parentId);
   if (rawTopLevel.length === 0) return null;
 
   const hiddenMap = plainObject(stores.hidden.Get()) as HiddenMap;
+  const showManagedSessions = stores.showManagedSessions.Get() === true;
   const mutedKeys = stringList(stores.mutedSessions.Get());
   const pinnedSessionKeys = stringList(stores.pinnedSessions.Get());
   const rowActions = stringList(stores.rowActions.Get());
@@ -176,7 +215,10 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
   const routeKind = typeof services.app.Route === "function" ? services.app.Route()?.kind || "" : "";
   const renderNow = Date.now();
   const hiddenAmount = hiddenCount(rawSessions, hiddenMap, renderNow);
-  const all = groupSessions(visibleSessions(rawSessions, hiddenMap, renderNow), mutedKeys, pinnedSessionKeys);
+  const visibleAll = visibleSessions(rawSessions, hiddenMap, renderNow);
+  const visibleForGroups = showManagedSessions ? visibleAll : visibleAll.filter((session) => !isManagedSession(session));
+  if (visibleForGroups.filter((session) => session && !session.parentId).length === 0 && hiddenAmount === 0) return null;
+  const all = groupSessions(visibleForGroups, mutedKeys, pinnedSessionKeys);
   actions.syncSessionProgress(rawTopLevel, services.sessions.Routed());
 
   const baseVersion = [
@@ -203,6 +245,9 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     stores.projectStatusStyle.Version(),
     stores.opencodeActions.Version(),
     stores.projectScroll.Version(),
+    stores.searchProject.Version(),
+    stores.collapsedSections.Version(),
+    stores.showManagedSessions.Version(),
   ].join(":");
   const infos = projectInfos(services.server, all, baseVersion);
 
@@ -220,6 +265,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     const pinnedKeys = stringList(stores.pinned.Get());
     const sort = sortModeOrDefault(stores.sortMode.Get());
     const showAllKeys = stringList(stores.showAll.Get());
+    const collapsedSections = stringList(stores.collapsedSections.Get());
     const now = Date.now();
     const allProjects = sortProjects(all, pinnedKeys, sort);
     const projects =
@@ -287,9 +333,10 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     const header = ui.row({ key: "header", w: "full", h: 28, pl: 0, pr: 4, gap: 2, align: "center" }, headerChildren);
 
     const projectEntry = (group: ProjectGroup): UiNode => {
-      const isOpen = expandedKeys.includes(group.key);
-      const isPinned = pinnedKeys.includes(group.key);
-      const full = showAllKeys.includes(group.key);
+      const isOpen = groupHasKey(group, expandedKeys);
+      const isPinned = groupHasKey(group, pinnedKeys);
+      const full = groupHasKey(group, showAllKeys);
+      const searching = stores.searchProject.Get() === group.key;
 
       const finishedUnreadSessions = group.sessions.filter((session) => {
         if (mutedKeys.includes(sessionKeyOf(session))) return false;
@@ -362,7 +409,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
       if (isPinned) pinProps.color = "accent";
       const projectHoverKey = "project:" + group.key;
       const projectHovered = actions.rowHovered(projectHoverKey);
-      const projectOverlayWidth = 56 + (isPinned && projectDragHandles ? 22 : 0);
+      const projectOverlayWidth = 84 + (isPinned && projectDragHandles ? 22 : 0);
 
       const projectRow = ui.row(
         {
@@ -446,11 +493,21 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
                 disabled: !group.directory,
                 onPress: view.Handler(() => actions.newSessionProject(group)),
               }),
+              ui.iconButton({
+                key: "search-project:" + group.key,
+                icon: "magnifying-glass",
+                variant: "ghost-muted",
+                size: "small",
+                label: "Search sessions in " + group.name,
+                help: "Search sessions",
+                pressed: searching,
+                onPress: view.Handler(() => actions.toggleProjectSearch(group)),
+              }),
               isPinned && projectDragHandles
                 ? dragGrip({
                     key: "drag-project:" + group.key,
                     group: "project-sidebar:pinned-projects",
-                    data: group.key,
+                    data: groupStoredKey(group, pinnedKeys),
                     label: group.name,
                     helpLabel: "Drag " + group.name + " to reorder pinned projects",
                   })
@@ -471,7 +528,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
               group: "project-sidebar:pinned-projects",
               w: "full",
               onDrop: view.Handler((event) => {
-                if (event.data) actions.reorderPinnedProject(event.data, group.key, event.placement || "before");
+                if (event.data) actions.reorderPinnedProject(event.data, groupStoredKey(group, pinnedKeys), event.placement || "before");
               }),
             },
             [projectRow],
@@ -479,242 +536,380 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
         : projectRow;
 
       const children: UiNode[] = [projectRowNode];
-      if (isOpen) {
-        const visible = full || sessionLimit == null ? group.sessions : group.sessions.slice(0, sessionLimit);
-        const visiblePinnedCount = pinnedSessionSection
-          ? visible.filter((session) => pinnedSessionKeys.includes(sessionKeyOf(session))).length
-          : 0;
-        const visibleOtherCount = visible.length - visiblePinnedCount;
-        let pinnedHeadingShown = false;
-        let otherHeadingShown = false;
-        for (const session of visible) {
-          const sessionKeyValue = sessionKeyOf(session);
-          const muted = mutedKeys.includes(sessionKeyValue);
-          const pinnedSession = pinnedSessionKeys.includes(sessionKeyValue);
-          if (pinnedSessionSection && visiblePinnedCount > 0) {
-            if (pinnedSession && !pinnedHeadingShown) {
-              children.push(sessionSectionHeading("pinned", group.key, "Pinned", visiblePinnedCount));
-              pinnedHeadingShown = true;
-            } else if (!pinnedSession && !otherHeadingShown) {
-              children.push(sessionSectionHeading("sessions", group.key, "Sessions", visibleOtherCount));
-              otherHeadingShown = true;
-            }
-          }
-          const rowHovered = actions.rowHovered(sessionKeyValue);
-          const progress = actions.sessionProgress(session);
-          const finishedUnread = !muted && progress?.finishedUnread === true;
-          const finishedWithError = finishedUnread && progress?.finishedWithError === true;
-          const status = muted ? "idle" : statusOf(session);
-          const dotState = finishedUnread ? (finishedWithError ? "error" : "finished") : status;
-          const isRouted = routed != null && routed.id === session.id && (routed.serverId || "local") === group.server;
-          const ago = showTime ? timeAgo(updatedOf(session), now) : "";
-          const title = session.title || "Untitled session";
-          const rowLabel =
-            title +
-            ", " +
-            STATUS_LABEL[dotState] +
-            (pinnedSession ? ", pinned" : "") +
-            (muted ? ", muted" : "") +
-            (isRouted ? ", open" : "");
+      const buildSessionRow = (session: Session, options?: { archived?: boolean; allowDrag?: boolean }): UiNode => {
+        const archived = options?.archived === true;
+        const allowDrag = options?.allowDrag !== false;
+        const sessionKeyValue = sessionKeyOf(session);
+        const muted = mutedKeys.includes(sessionKeyValue);
+        const pinnedSession = pinnedSessionKeys.includes(sessionKeyValue);
+        const rowHovered = actions.rowHovered(sessionKeyValue);
+        const progress = actions.sessionProgress(session);
+        const finishedUnread = !archived && !muted && progress?.finishedUnread === true;
+        const finishedWithError = finishedUnread && progress?.finishedWithError === true;
+        const status = muted ? "idle" : statusOf(session);
+        const dotState = archived ? "idle" : finishedUnread ? (finishedWithError ? "error" : "finished") : status;
+        const isRouted = routed != null && routed.id === session.id && (routed.serverId || "local") === group.server;
+        const ago = showTime ? timeAgo(updatedOf(session), now) : "";
+        const title = session.title || "Untitled session";
+        const rowLabel =
+          title +
+          ", " +
+          STATUS_LABEL[dotState] +
+          (archived ? ", archived" : "") +
+          (pinnedSession ? ", pinned" : "") +
+          (muted ? ", muted" : "") +
+          (isRouted ? ", open" : "");
 
-          const quickActions: UiNode[] = [];
-          if (rowActions.includes("pin")) {
-            const quickPin: UiIconButtonProps = {
-              key: "quick-pin:" + session.id,
-              icon: "pin",
+        const quickActions: UiNode[] = [];
+        if (rowActions.includes("pin")) {
+          const quickPin: UiIconButtonProps = {
+            key: "quick-pin:" + session.id,
+            icon: "pin",
+            variant: "ghost-muted",
+            size: "small",
+            label: (pinnedSession ? "Unpin " : "Pin ") + title,
+            help: pinnedSession ? "Unpin session" : "Pin session",
+            pressed: pinnedSession,
+            onPress: view.Handler(() => actions.togglePinSession(session)),
+          };
+          if (pinnedSession) quickPin.color = "accent";
+          quickActions.push(ui.iconButton(quickPin));
+        }
+        if (rowActions.includes("hide") && hideAction !== "off") {
+          quickActions.push(
+            ui.iconButton({
+              key: "quick-hide:" + session.id,
+              icon: "outline-eye-slash",
               variant: "ghost-muted",
               size: "small",
-              label: (pinnedSession ? "Unpin " : "Pin ") + title,
-              help: pinnedSession ? "Unpin session" : "Pin session",
-              pressed: pinnedSession,
-              onPress: view.Handler(() => actions.togglePinSession(session)),
-            };
-            if (pinnedSession) quickPin.color = "accent";
-            quickActions.push(ui.iconButton(quickPin));
-          }
-          if (rowActions.includes("hide") && hideAction !== "off") {
-            quickActions.push(
-              ui.iconButton({
-                key: "quick-hide:" + session.id,
-                icon: "outline-eye-slash",
-                variant: "ghost-muted",
-                size: "small",
-                label: "Hide session",
-                help: hideAction === "ask" ? "Hide…" : "Hide — " + HIDE_ACTION_LABEL[hideAction],
-                onPress: view.Handler(() => {
-                  void actions.quickHide(session, "quick-hide:" + session.id);
+              label: "Hide session",
+              help: hideAction === "ask" ? "Hide…" : "Hide — " + HIDE_ACTION_LABEL[hideAction],
+              onPress: view.Handler(() => {
+                void actions.quickHide(session, "quick-hide:" + session.id);
+              }),
+            }),
+          );
+        }
+
+        const hoverActions: UiNode[] = [];
+        if (pinnedSession && sessionDragHandles && allowDrag) {
+          hoverActions.push(
+            dragGrip({
+              key: "drag-session:" + session.id,
+              group: "project-sidebar:pinned-sessions",
+              data: sessionKeyValue,
+              label: title,
+              helpLabel: "Drag " + title + " to reorder pinned sessions",
+            }),
+          );
+        }
+        hoverActions.push(...quickActions);
+        const hasHoverActions = hoverActions.length > 0;
+
+        return ui.row(
+          {
+            key: "session:" + session.id,
+            w: "full",
+            h: 28,
+            pl: 0,
+            pr: 0,
+            gap: 4,
+            align: "center",
+            radius: 6,
+            hoverGroup: true,
+            hover: "surface-hover",
+            hoverTransition: "instant",
+            onHover: view.Handler((event) => {
+              actions.setRowHovered(sessionKeyValue, event.entered === true);
+            }),
+          },
+          present([
+            ui.frame(
+              {
+                key: "main",
+                direction: "row",
+                role: "button",
+                label: rowLabel,
+                grow: 1,
+                minW: 0,
+                h: 28,
+                pl: 8,
+                pr: 8,
+                gap: 6,
+                align: "center",
+                radius: 6,
+                press: "surface-press",
+                selected: isRouted,
+                onContextMenu: view.Handler((event) => {
+                  void actions.openSessionMenu(session, event);
                 }),
-              }),
-            );
-          }
-
-          const hoverActions: UiNode[] = [];
-          if (pinnedSession && sessionDragHandles) {
-            hoverActions.push(
-              dragGrip({
-                key: "drag-session:" + session.id,
-                group: "project-sidebar:pinned-sessions",
-                data: sessionKeyValue,
-                label: title,
-                helpLabel: "Drag " + title + " to reorder pinned sessions",
-              }),
-            );
-          }
-          hoverActions.push(...quickActions);
-          const hasHoverActions = hoverActions.length > 0;
-
-          const sessionRowNode = ui.row(
-            {
-              key: "session:" + session.id,
-              w: "full",
-              h: 28,
-              pl: 0,
-              pr: 0,
-              gap: 4,
-              align: "center",
-              radius: 6,
-              hoverGroup: true,
-              hover: "surface-hover",
-              hoverTransition: "instant",
-              onHover: view.Handler((event) => {
-                actions.setRowHovered(sessionKeyValue, event.entered === true);
-              }),
-            },
-            present([
-              ui.frame(
-                {
-                  key: "main",
-                  direction: "row",
-                  role: "button",
-                  label: rowLabel,
+                onPress: view.Handler(() => actions.openSession(session)),
+              },
+              present([
+                ui.box({ key: "guide", w: 1, h: 28, fill: "border-weak", shrink: false, ml: 8 }),
+                ui.box({ key: "dot", w: 6, h: 6, radius: 3, fill: DOT_FILL[dotState], shrink: false }),
+                ui.text(title, {
+                  key: "title",
+                  size: 13,
+                  color: archived ? "text-weak" : isRouted ? "text-strong" : dotState === "idle" ? "text-base" : "text-chrome",
                   grow: 1,
                   minW: 0,
-                  h: 28,
-                  pl: 8,
+                  noWrap: true,
+                  truncate: true,
+                }),
+                archived
+                  ? ui.text("Archived", {
+                      key: "archived",
+                      size: 10,
+                      color: "text-faint",
+                      noWrap: true,
+                      opacity: rowHovered && hasHoverActions ? 0 : 1,
+                    })
+                  : null,
+                pinnedSession
+                  ? ui.icon("pin", {
+                      key: "pin",
+                      size: 12,
+                      color: "accent",
+                      opacity: rowHovered && hasHoverActions ? 0 : 1,
+                    })
+                  : null,
+                ago
+                  ? ui.text(ago, {
+                      key: "ago",
+                      size: 11,
+                      color: "text-faint",
+                      tabular: true,
+                      noWrap: true,
+                      opacity: rowHovered && hasHoverActions ? 0 : 1,
+                    })
+                  : null,
+              ]),
+            ),
+            hasHoverActions
+              ? ui.row(
+                  {
+                    key: "quick",
+                    pin: { right: 4, top: 1, bottom: 1 },
+                    gap: 4,
+                    align: "center",
+                    justify: "center",
+                    radius: 5,
+                    fill: "surface-hover",
+                    revealOnHover: true,
+                  },
+                  hoverActions,
+                )
+              : null,
+          ]),
+        );
+      };
+
+      if (isOpen) {
+        if (searching) {
+          const query = String(searchEditor && typeof searchEditor.Text === "function" ? searchEditor.Text() : "").trim();
+          const lower = query.toLowerCase();
+          const searchState = actions.projectSearchState(group.key);
+          const searchField = searchEditor
+            ? ui.field({
+                key: "project-search-field:" + group.key,
+                editor: searchEditor,
+                icon: "magnifying-glass",
+                placeholder: "Search sessions in " + group.name,
+                label: "Search sessions in " + group.name,
+                clearable: query.length > 0,
+                keys: ["Escape"],
+                size: "small",
+                grow: 1,
+                minW: 0,
+              })
+            : ui.text("Search unavailable", { key: "unavailable", size: 12, color: "text-weak", grow: 1 });
+          children.push(
+            ui.row({ key: "project-search:" + group.key, w: "full", h: 30, pl: NESTED_INSET, pr: 4, gap: 4, align: "center" }, [
+              searchField,
+              ui.iconButton({
+                key: "project-search-close:" + group.key,
+                icon: "close",
+                variant: "ghost-muted",
+                size: "small",
+                label: "Close session search in " + group.name,
+                help: "Close search",
+                onPress: view.Handler(() => actions.closeProjectSearch()),
+              }),
+            ]),
+          );
+
+          const combined: Array<{ session: Session; archived: boolean }> = [];
+          const seen = new Set<string>();
+          for (const session of group.sessions) {
+            const title = String(session.title || "Untitled session");
+            if (query && !title.toLowerCase().includes(lower)) continue;
+            const key = sessionKeyOf(session);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            combined.push({ session, archived: false });
+          }
+          if (searchState) {
+            for (const session of searchState.results) {
+              const key = sessionKeyOf(session);
+              if (seen.has(key)) continue;
+              if (!showManagedSessions && isManagedSession(session)) continue;
+              if (isHiddenSpec(hiddenMap[key], session, now)) continue;
+              seen.add(key);
+              combined.push({ session, archived: searchState.archived[key] === true });
+            }
+          }
+
+          let statusText = "";
+          let statusColor: SemanticToken = "text-faint";
+          if (searchState?.loading) {
+            statusText = "Searching older sessions…";
+          } else if (searchState?.error) {
+            statusText = "Older sessions unavailable: " + searchState.error;
+            statusColor = "status-danger";
+          } else {
+            statusText = combined.length + " session" + (combined.length === 1 ? "" : "s") + " found";
+          }
+          children.push(
+            ui.row({ key: "project-search-status:" + group.key, w: "full", h: 22, pl: NESTED_INSET, pr: 8, gap: 4, align: "center" }, [
+              ui.text(statusText, { key: "label", size: 11, color: statusColor, grow: 1, minW: 0, noWrap: true, truncate: true }),
+            ]),
+          );
+          if (combined.length === 0 && !searchState?.loading && !searchState?.error) {
+            children.push(
+              ui.row({ key: "project-search-empty:" + group.key, w: "full", h: 26, pl: NESTED_INSET, pr: 8, align: "center" }, [
+                ui.text(query ? 'No sessions match "' + query + '"' : "No sessions in this project", {
+                  key: "label",
+                  size: 12,
+                  color: "text-weak",
+                  wrap: true,
+                }),
+              ]),
+            );
+          }
+          for (const item of combined) {
+            children.push(buildSessionRow(item.session, { archived: item.archived, allowDrag: false }));
+          }
+          if (searchState?.nextCursor) {
+            children.push(
+              ui.row(
+                {
+                  key: "project-search-more:" + group.key,
+                  role: "button",
+                  label: "Load more matching sessions in " + group.name,
+                  h: 26,
+                  w: "full",
+                  pl: NESTED_INSET,
                   pr: 8,
                   gap: 6,
                   align: "center",
                   radius: 6,
+                  hover: "surface-hover",
                   press: "surface-press",
-                  selected: isRouted,
-                  onContextMenu: view.Handler((event) => {
-                    void actions.openSessionMenu(session, event);
-                  }),
-                  onPress: view.Handler(() => actions.openSession(session)),
+                  hoverTransition: "instant",
+                  onPress: view.Handler(() => actions.loadMoreProjectSearch()),
                 },
-                present([
-                  ui.box({ key: "dot", w: 6, h: 6, radius: 3, fill: DOT_FILL[dotState], shrink: false }),
-                  ui.text(title, {
-                    key: "title",
-                    size: 13,
-                    color: isRouted ? "text-strong" : dotState === "idle" ? "text-base" : "text-chrome",
-                    grow: 1,
-                    minW: 0,
-                    noWrap: true,
-                    truncate: true,
-                  }),
-                  pinnedSession
-                    ? ui.icon("pin", {
-                        key: "pin",
-                        size: 12,
-                        color: "accent",
-                        opacity: rowHovered && hasHoverActions ? 0 : 1,
-                      })
-                    : null,
-                  ago
-                    ? ui.text(ago, {
-                        key: "ago",
-                        size: 11,
-                        color: "text-faint",
-                        tabular: true,
-                        noWrap: true,
-                        opacity: rowHovered && hasHoverActions ? 0 : 1,
-                      })
-                    : null,
-                ]),
-              ),
-              hasHoverActions
-                ? ui.row(
-                    {
-                      key: "quick",
-                      pin: { right: 4, top: 1, bottom: 1 },
-                      gap: 4,
-                      align: "center",
-                      justify: "center",
-                      radius: 5,
-                      fill: "surface-hover",
-                      revealOnHover: true,
-                    },
-                    hoverActions,
-                  )
-                : null,
-            ]),
-          );
-
-          if (pinnedSession) {
-            children.push(
-              ui.dropZone(
-                {
-                  key: "drop-session:" + session.id,
-                  group: "project-sidebar:pinned-sessions",
-                  w: "full",
-                  onDrop: view.Handler((event) => {
-                    if (event.data) actions.reorderPinnedSession(event.data, sessionKeyValue, event.placement || "before");
-                  }),
-                },
-                [sessionRowNode],
+                [ui.text(searchState.loading ? "Loading…" : "Load more", { key: "label", size: 12, color: "text-weak" })],
               ),
             );
-          } else {
-            children.push(sessionRowNode);
           }
-        }
-        const remaining = group.sessions.length - visible.length;
-        if (remaining > 0) {
-          children.push(
-            ui.row(
-              {
-                key: "more:" + group.key,
-                role: "button",
-                label: "Show " + remaining + " more sessions in " + group.name,
-                h: 26,
-                w: "full",
-                pl: 8,
-                pr: 8,
-                gap: 6,
-                align: "center",
-                radius: 6,
-                hover: "surface-hover",
-                press: "surface-press",
-                hoverTransition: "instant",
-                onPress: view.Handler(() => actions.toggleShowAll(group)),
-              },
-              [ui.text("Show " + remaining + " more", { size: 12, color: "text-weak" })],
-            ),
-          );
-        }
-        if (full && sessionLimit != null && group.sessions.length > sessionLimit) {
-          children.push(
-            ui.row(
-              {
-                key: "less:" + group.key,
-                role: "button",
-                label: "Show less sessions in " + group.name,
-                h: 26,
-                w: "full",
-                pl: 8,
-                pr: 8,
-                gap: 6,
-                align: "center",
-                radius: 6,
-                hover: "surface-hover",
-                press: "surface-press",
-                hoverTransition: "instant",
-                onPress: view.Handler(() => actions.toggleShowAll(group)),
-              },
-              [ui.text("Show less", { size: 12, color: "text-weak" })],
-            ),
-          );
+        } else {
+          const visible = full || sessionLimit == null ? group.sessions : group.sessions.slice(0, sessionLimit);
+          const pinOf = (session: Session): boolean => pinnedSessionKeys.includes(sessionKeyOf(session));
+          const visiblePinned = visible.filter(pinOf);
+          const visibleOther = visible.filter((session) => !pinOf(session));
+          const visiblePinnedCount = visiblePinned.length;
+          const visibleOtherCount = visibleOther.length;
+          const pushSession = (session: Session): void => {
+            const sessionKeyValue = sessionKeyOf(session);
+            const sessionRowNode = buildSessionRow(session);
+            if (pinnedSessionKeys.includes(sessionKeyValue)) {
+              children.push(
+                ui.dropZone(
+                  {
+                    key: "drop-session:" + session.id,
+                    group: "project-sidebar:pinned-sessions",
+                    w: "full",
+                    onDrop: view.Handler((event) => {
+                      if (event.data) actions.reorderPinnedSession(event.data, sessionKeyValue, event.placement || "before");
+                    }),
+                  },
+                  [sessionRowNode],
+                ),
+              );
+            } else {
+              children.push(sessionRowNode);
+            }
+          };
+          if (pinnedSessionSection && visiblePinnedCount > 0) {
+            const pinnedSectionKey = "sessions:" + group.key + ":pinned";
+            const otherSectionKey = "sessions:" + group.key + ":other";
+            const pinnedCollapsed = collapsedSections.includes(pinnedSectionKey);
+            const otherCollapsed = collapsedSections.includes(otherSectionKey);
+            children.push(
+              sessionSectionHeading(view, "pinned", group.key, "Pinned", visiblePinnedCount, pinnedCollapsed, () =>
+                actions.toggleSectionCollapsed(pinnedSectionKey),
+              ),
+            );
+            if (!pinnedCollapsed) for (const session of visiblePinned) pushSession(session);
+            if (visibleOtherCount > 0) {
+              children.push(
+                sessionSectionHeading(view, "sessions", group.key, "Sessions", visibleOtherCount, otherCollapsed, () =>
+                  actions.toggleSectionCollapsed(otherSectionKey),
+                ),
+              );
+              if (!otherCollapsed) for (const session of visibleOther) pushSession(session);
+            }
+          } else {
+            for (const session of visible) pushSession(session);
+          }
+          const remaining = group.sessions.length - visible.length;
+          if (remaining > 0) {
+            children.push(
+              ui.row(
+                {
+                  key: "more:" + group.key,
+                  role: "button",
+                  label: "Show " + remaining + " more sessions in " + group.name,
+                  h: 26,
+                  w: "full",
+                  pl: NESTED_INSET,
+                  pr: 8,
+                  gap: 6,
+                  align: "center",
+                  radius: 6,
+                  hover: "surface-hover",
+                  press: "surface-press",
+                  hoverTransition: "instant",
+                  onPress: view.Handler(() => actions.toggleShowAll(group)),
+                },
+                [ui.text("Show " + remaining + " more", { size: 12, color: "text-weak" })],
+              ),
+            );
+          }
+          if (full && sessionLimit != null && group.sessions.length > sessionLimit) {
+            children.push(
+              ui.row(
+                {
+                  key: "less:" + group.key,
+                  role: "button",
+                  label: "Show less sessions in " + group.name,
+                  h: 26,
+                  w: "full",
+                  pl: NESTED_INSET,
+                  pr: 8,
+                  gap: 6,
+                  align: "center",
+                  radius: 6,
+                  hover: "surface-hover",
+                  press: "surface-press",
+                  hoverTransition: "instant",
+                  onPress: view.Handler(() => actions.toggleShowAll(group)),
+                },
+                [ui.text("Show less", { size: 12, color: "text-weak" })],
+              ),
+            );
+          }
         }
       }
       return ui.col({ key: "group:" + group.key, w: "full", gap: 1 }, children);
@@ -749,17 +944,27 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
       }
     };
     const visiblePinnedProjects = pinnedProjectSection
-      ? projects.filter((group) => pinnedKeys.includes(group.key))
+      ? projects.filter((group) => groupHasKey(group, pinnedKeys))
       : [];
     const visibleOtherProjects = pinnedProjectSection
-      ? projects.filter((group) => !pinnedKeys.includes(group.key))
+      ? projects.filter((group) => !groupHasKey(group, pinnedKeys))
       : projects;
     if (pinnedProjectSection && visiblePinnedProjects.length > 0) {
-      projectNodes.push(projectSectionHeading("pinned", "Pinned", visiblePinnedProjects.length));
-      for (const group of visiblePinnedProjects) pushProject(group);
+      const pinnedCollapsed = collapsedSections.includes("projects:pinned");
+      const otherCollapsed = collapsedSections.includes("projects:other");
+      projectNodes.push(
+        projectSectionHeading(view, "pinned", "Pinned", visiblePinnedProjects.length, pinnedCollapsed, () =>
+          actions.toggleSectionCollapsed("projects:pinned"),
+        ),
+      );
+      if (!pinnedCollapsed) for (const group of visiblePinnedProjects) pushProject(group);
       if (visibleOtherProjects.length > 0) {
-        projectNodes.push(projectSectionHeading("projects", "Projects", visibleOtherProjects.length));
-        renderProjects(visibleOtherProjects);
+        projectNodes.push(
+          projectSectionHeading(view, "projects", "Projects", visibleOtherProjects.length, otherCollapsed, () =>
+            actions.toggleSectionCollapsed("projects:other"),
+          ),
+        );
+        if (!otherCollapsed) renderProjects(visibleOtherProjects);
       }
     } else {
       renderProjects(projects);
@@ -855,6 +1060,15 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     bodyChildren.push(header);
     if (openCodeActions === "inside") bodyChildren.push(actionRows());
     const showAllActive = showAllKeys.length > 0 || showAllProjects;
+    const pageScroll = view.Handler((event) => {
+      const progress =
+        typeof event.fy === "number"
+          ? event.fy
+          : typeof event.y === "number" && typeof event.maxY === "number" && event.maxY > 0
+            ? event.y / event.maxY
+            : 0;
+      if (progress >= 0.9) actions.loadMoreProjectSearch();
+    });
     if (!collapsed) {
       if (projectScroll === "list") {
         const listKey = showAllActive
@@ -870,6 +1084,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
               minH: 0,
               scrollY: true,
               stickBottom: revealScroll,
+              onScroll: pageScroll,
             },
             listChildren,
           ),
@@ -893,6 +1108,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
           minH: 0,
           scrollY: true,
           stickBottom: revealScroll,
+          onScroll: pageScroll,
           gap: 1,
           pt: 2,
           pb: 4,

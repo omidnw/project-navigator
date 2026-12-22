@@ -10,7 +10,14 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
 ## Detailed behavior
 
 - Groups top-level sessions by server and project (`projectId`, falling back to `directory`);
-  subagent sessions are skipped. The project name is the shortest directory's folder name.
+  subagent sessions are skipped. OpenCode-managed sessions are hidden by default when their title
+  is **Memory maintenance** or starts with `flow:` (the Session API exposes titles, not metadata);
+  **Sessions → Show managed sessions** (`show-managed-sessions`) reveals them in project rows and
+  project search. Duplicate project records that share the same normalized folder
+  path on a server are merged automatically into one project row (sessions and project IDs
+  combined, smallest key kept as the stable representative; all constituent keys remain aliases
+  for existing pin/expand/Show-more state and pin sorting). The project name is the shortest
+  directory's folder name.
 - Draws each project as a native-style row: an 18-pt icon tile, the project name, status dots,
   and a hover-only action overlay (New session, Pin, plus a drag grip for pinned projects) with
   4-pt spacing between the icons, revealed when the row is hovered or focused. While the row is
@@ -43,12 +50,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
 - Click a project row to expand or collapse its sessions under it. Expanded projects are saved in
   the `expanded-projects` store. Every project starts collapsed on a fresh install.
 - Expanded sessions are ordered: needs input (`waiting-permission`, `waiting-question`) → working
-  (`busy`) → failed (`error`) → idle, then most recently updated first. Each row has a status dot,
-  truncated title, relative time, and the selected/routed session uses the native selected fill
-  across the full 226-pt row starting at x=11, with its 8-pt left inset aligning the status dot,
-  nested Pinned/Sessions headings, and Show more row with the project icon start at x=19 while
-  the session title begins at x=31; the title stays vertically centered and truncates with an end
-  ellipsis. Status colors use OpenCode's semantic tokens: needs input `status-warning` (attention),
+  (`busy`) → failed (`error`) → idle, then most recently updated first. Each nested row has a status dot,
+  truncated title, relative time, a subtle 1-pt guide rail under the project tile, and the
+  selected/routed session uses the native selected fill across the full row. The guide and status
+  dot are indented with the session content, and nested Pinned/Sessions headings, search rows,
+  and Show more row use the same nested inset; the title stays vertically centered and truncates
+  with an end ellipsis. Status colors use OpenCode's semantic tokens: needs input `status-warning` (attention),
   working `accent` (blue), failed / finished error `status-danger` (red), idle `border-strong`
   (muted), and a finished unopened/unread session gets `status-success` (green), distinct from
   blue. A session transitioning working (`busy`) → finished while unopened/unread keeps the
@@ -59,6 +66,16 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   Projects behave the same way with 3 / 6 / 9 / 12 / 15 presets, a custom whole number, and a
   **Show N more** button for hidden projects.
 - Click a session row to open or focus it in a tab (`Tabs.Open`).
+- **Project search:** the hover overlay on every project row includes a magnifying-glass button
+  (and the project context menu has **Search sessions**). It expands the project and shows an
+  inline clearable `ui.field` under the row with a close button; Escape also closes it. Results
+  combine matching local sessions (live status, pin/hide quick actions) with older and archived
+  sessions fetched from `GET /api/session?parentID=null&order=desc&limit=100&directory=…` (with
+  `search=…` for the title query and `cursor=…` for **Load more**). Scroll containers also auto-load
+  the next page when scrolled near the bottom (`event.fy >= 0.9`, guarded against duplicate loads).
+  Archived rows show an **Archived** marker; older rows open through `Tabs.Open` like local rows.
+  Managed sessions from the server are filtered from results unless **Show managed sessions** is on.
+  Server failures show an inline message while local matches remain searchable.
 - **List options** with the rightmost sliders button in the Projects header (the app's native
   nested menu via `Menu.OpenAsync` at anchor `project-sidebar-sort`, mirroring the sidebar List
   options and opening below the button to the right like the other plugin menus). The header shows
@@ -70,7 +87,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   - **Group by ▸** (`group-by`): **Don't group** (default) or **Status** — projects are placed
     under **Needs you** (sessions needing input or failed), **Working** (busy) and **Idle** section
     headings with per-section counts, keeping the chosen sort inside each section.
-  - **Show on row ▸** (`show-time`): **Time** toggles the relative time labels on session rows.
+  - **Show ▸** (`show-time`): **Time** toggles the relative time labels on session rows.
   - **Actions ▸** (`row-actions`, `hide-action`): configures hover quick-action buttons pinned to
     the end of session rows:
     - **Pin** (checked by default) shows a quick pin button that toggles `pinned-sessions`.
@@ -105,8 +122,10 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   rows shift from expanding, collapsing, or changing sections.
   Unpinned rows are not draggable or drop targets; drop zones remain when the grip is hidden.
   Enabling **Pinned projects section** in Settings puts pinned projects under a **Pinned** heading
-  (with count) above a **Projects** heading (with count) for the rest; it can be used together
-  with **Pinned sessions section**. (The host `ui.dragItem` needs pointer-down without a competing
+  (with count) above a **Projects** heading (with count) for the rest; both headings are
+  collapsible buttons without inline chevrons, persist folded state in `collapsed-sections`, and
+  can be used together with **Pinned sessions section** (whose nested Pinned/Sessions headings are
+  collapsible the same way). (The host `ui.dragItem` needs pointer-down without a competing
   `onPress`, so pinned rows expose a grip drag source instead of wrapping the pressable row
   itself.)
 - **Commands and native session menus** (`src/contributions.ts`, contract 1.22):
@@ -159,8 +178,9 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     - **Project drag handles** (`project-drag-handles`, default on): show/hide the drag grip on
       pinned project rows; **Move up** / **Move down** remain in the context menu.
     - **Pinned projects section** (`pinned-project-section`, default off): when on, the project
-      list shows a **Pinned** heading (with count) above pinned projects, then a **Projects**
-      heading (with count) above the rest. Works alongside the pinned sessions section.
+      list shows a collapsible **Pinned** heading (with count) above pinned projects, then a
+      collapsible **Projects** heading (with count) above the rest. Works alongside the pinned
+      sessions section.
     - **Project status style** (`project-status-style`, default **Detailed (2-3 dots)**):
       **Detailed** shows finished + unread (+ error if failed) dots before the project name;
       **Compact (1 dot)** shows one dot; **Off** hides the finished-session indicators.
@@ -178,17 +198,19 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
       more**; expanding shows **Show less**, which collapses the list back to the limit; changing
       the limit resets Show more.
     - **Pinned sessions section** (`pinned-session-section`, default off): when on, expanded
-      projects show a **Pinned** heading (with count) above their pinned sessions, then a
-      **Sessions** heading (with count) above the rest of the sessions.
+      projects show a collapsible **Pinned** heading (with count) above their pinned sessions,
+      then a collapsible **Sessions** heading (with count) above the rest of the sessions.
     - **Session drag handles** (`session-drag-handles`, default on): show/hide the drag grip on
       pinned session rows; **Move up** / **Move down** remain in the context menu.
+    - **Show managed sessions** (`show-managed-sessions`, default off): show OpenCode-managed
+      sessions such as **Memory maintenance** and `flow:` automation rows in project rows and search.
   - **About** tab in the modal (Updates + About cards) and **About** card at the end of the
     settings page: shows **Omid Reza Keshtkar** with clickable **LinkedIn**
     (`https://www.linkedin.com/in/omid-reza-keshtkar/`), **Website** (`https://omidrezakeshtkar.dev`),
     and **Feedback** email (`omidrezakeshtkar@outlook.com`, opens `mailto:`) links through the
     host's external opener.
   - **Updates from GitHub** (`src/update.ts`, in the modal's About tab and the **Updates** card on
-    the settings page): shows version `1.0.0` and a link to
+    the settings page): shows version `1.1.0` and a link to
     `https://github.com/omidnw/project-navigator`, with **Check for updates** and **Update from
     GitHub** buttons. Check fetches `https://api.github.com/repos/omidnw/project-navigator/commits/main`
     and stores `latestCommit`, `latestSubject`, `latestDate`, and `checkedAt` in `update-state`
@@ -202,7 +224,10 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     exists, backs up and replaces the installed files in
     `${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/plugins/project-sidebar`, and restores the
     backup on copy failure. Success stores `installedCommit` and shows a toast; failures show inline
-    error text and an error toast. Requires manifest capabilities `network` and `process`.
+    error text and an error toast. Requires manifest capabilities `network` and `process`. When the
+    optional `Process` service is missing (OpenCode Web), checking still works but the install button
+    is disabled with a Desktop-only note and `update()` reports that installing is available in
+    OpenCode Desktop.
 - **Projects scrolling modes**: **Whole section** (`project-scroll = "window"`, default) makes
   the Projects section root (header, list, and optional OpenCode actions) grow to its natural height
   up to `maxH = max(200, windowHeight - 240)`, then scroll vertically as one container
@@ -255,9 +280,9 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   - **Delete…** — confirmation dialog, `DELETE /api/session/{id}`, closes matching open tabs and
     clears the session's plugin preferences.
 - **Right-click a project row** for project actions: **New session** (draft tab in the project
-  folder via `Tabs.Open`), **Pin / Unpin project**, **Expand / Collapse sessions**, **Copy path**,
-  **Copy name**, **Copy project ID** when it has one, and **Reveal in Finder / Show in Explorer /
-  Reveal in File Manager** (`System.Reveal`).
+  folder via `Tabs.Open`), **Search sessions** / **Close session search**, **Pin / Unpin project**,
+  **Expand / Collapse sessions**, **Copy path**, **Copy name**, **Copy project ID** when it has one,
+  and **Reveal in Finder / Show in Explorer / Reveal in File Manager** (`System.Reveal`).
 - **Right-click the Projects header** for **Hide / Show projects** and **Show N hidden sessions**.
   Server failures from Rename, Export and Delete appear as error toasts.
 
@@ -287,7 +312,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   y=70 → -175, lumen y=104.88 → -140.13). A 1x/900 pt window gives the same 660 pt maxH as a
   2x/1800 pt physical bounds.
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
-  version `1.0.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
+  version `1.1.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
   Navigation; the Projects section still renders; and right-clicking a Home session row opens
   the host Session menu with **Pin in Project sidebar** and **Mute in Project sidebar**. Clicking
@@ -307,9 +332,14 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (240 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (280 checks) now also covers command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
-  updates, `hostContractAtLeast` parsing, the settings tab bar and tab switching (Projects, Sessions,
+  updates, `hostContractAtLeast` parsing, duplicate-path project merging and alias pin/expand
+  state, project search requests (directory/title query/cursor pagination), infinite-scroll
+  loading, archived markers, server-error handling, search close and Escape, collapsible
+  Pinned/Projects and Pinned/Sessions headings, nested guide rail, managed-session filtering and
+  the Show managed sessions setting, Web-safe optional services and updater install guard, the
+  settings tab bar and tab switching (Projects, Sessions,
   About) with the legacy stacked-card fallback, the OpenCode actions setting/select and rendered
   inside/below/above/off rows with host-command and active-route checks, scroll-mode defaults and
   DPI-scaled `ParentBounds` max-height checks, one-shot Show-more reveal sticky behavior across
@@ -375,7 +405,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   moved the project to the top, Expand sessions opened the project, header Hide projects collapsed
   the list, Delete opened the confirm dialog, Rename opened the prompt with the current title, and
   Export surfaced the expected "Server local is not connected" error toast in the fixture.
-- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 240/240
+- The Bun test harness `tests/plugin-actions.test.mjs` importing the real TypeScript entry with mocked host modules passed 280/280
   checks: security guards (data-only project icons, own-property tile colors, sanitized export filenames, https/mailto external links), menu structure (session, project, header and List options with all submenus),
   PATCH/DELETE/export requests and options, export Save-As name and content, Copy actions,
   pin/mute/hide stores, hidden filtering and until-reply hiding, all-hidden recovery, project
@@ -414,7 +444,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   in this harness with mocked session updates.
 - Headless click scripts on Dev and 2.6.3 stable verified the List options menu root and its
   submenus, picking **Group by → Status** produced Needs you / Working / Idle headings on both
-  builds, **Show on row → Time** hid the session times, **Sort → Name** reordered projects,
+  builds, **Show → Time** hid the session times, **Sort → Name** reordered projects,
   **Actions → Pin** removed the hover pin buttons, **Actions → Hide → For 1 hour / Ask each time**
   added the quick hide button and **Ask each time** opened the six Hide choices, **Off** removed the
   quick hide button, quick-pin pinned a session, quick-hide hid one, and clicking a session row
@@ -488,7 +518,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   (now listing `server-write`, `workspace-write`, `network`, `process`, and `windows`); live trust approval
   and live click-through in the real window were not automated.
 - Headless GitHub update check/install on 2.6.4 stable with `OPENCODE_CONFIG_DIR` pointing at a
-  temporary config folder: the About tab showed **Version 1.0.0**, **Check for updates**, **Update
+  temporary config folder: the About tab showed **Version 1.1.0**, **Check for updates**, **Update
   from GitHub**, and the repository link in a 480×382 dialog. Clicking Check fetched GitHub `main`
   and displayed **Update available: GitHub main 2d4e3b2 — fix: restore bounded scrolling for
   projects list. Update to sync this install.** Clicking Update downloaded the codeload archive for

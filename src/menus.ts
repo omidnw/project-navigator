@@ -61,6 +61,7 @@ export interface ProjectMenuState {
   /** Number of pinned projects. */
   pinnedCount: number;
   open: boolean;
+  searching: boolean;
   revealLabel: string;
 }
 
@@ -69,6 +70,7 @@ export function projectMenuItems(group: ProjectGroup, state: ProjectMenuState): 
   const hasDir = typeof group.directory === "string" && group.directory.length > 0;
   const items: MenuEntry[] = [
     { id: "new-session", title: "New session", enabled: hasDir },
+    { id: "search", title: state.searching ? "Close session search" : "Search sessions", enabled: hasDir },
     { kind: "separator" },
     { id: "pin", title: state.pinned ? "Unpin project" : "Pin project" },
   ];
@@ -116,7 +118,7 @@ export interface OptionsMenuState {
 }
 
 /**
- * Builds the sliders menu mirroring the app's sidebar List options: Sort, Group by, Show on row
+ * Builds the sliders menu mirroring the app's sidebar List options: Sort, Group by, Show
  * and Actions (with its Hide setting submenu).
  */
 export function optionsMenuItems(state: OptionsMenuState): MenuEntry[] {
@@ -150,7 +152,7 @@ export function optionsMenuItems(state: OptionsMenuState): MenuEntry[] {
   return [
     { id: "sort", title: "Sort", detail: SORT_LABEL[state.sort], children: sortItems },
     { id: "group-by", title: "Group by", detail: GROUP_LABEL[state.groupBy], children: groupItems },
-    { id: "show-on-row", title: "Show on row", children: [{ id: "show:time", title: "Time", checked: state.showTime }] },
+    { id: "show-on-row", title: "Show", children: [{ id: "show:time", title: "Time", checked: state.showTime }] },
     {
       id: "actions",
       title: "Actions",

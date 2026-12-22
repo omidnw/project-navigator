@@ -6,9 +6,18 @@ import { plainObject, sanitizeFileName, sessionKeyOf, stringList, toggled } from
 import { headerMenuItems, optionsMenuItems, projectMenuItems, sessionMenuItems } from "./menus";
 import { clearSessionProgress, updateSessionProgress } from "./progress";
 import type { SessionProgress, SessionProgressMap } from "./progress";
-import { hiddenCount } from "./sessions";
+import { groupHasKey, groupStoredKey, hiddenCount, toggleGroupKey } from "./sessions";
 import type { HiddenMap, ProjectGroup } from "./sessions";
 import type { Services, Stores } from "./state";
+
+export interface ProjectSearchState {
+  query: string;
+  loading: boolean;
+  error: string;
+  results: Session[];
+  archived: Record<string, boolean>;
+  nextCursor: string | null;
+}
 
 export interface ActionsDeps {
   services: Services;
@@ -17,6 +26,8 @@ export interface ActionsDeps {
   changed: ScriptSignal<[]>;
   /** "Reveal in Finder" / "Show in Explorer" / "Reveal in File Manager". */
   revealLabel: string;
+  /** Shared search field editor created once per window. */
+  searchEditor?: Editor | null;
 }
 
 export interface Actions {
@@ -27,6 +38,7 @@ export interface Actions {
   toggleProjectListShowAll(): void;
   consumeRevealScroll(): boolean;
   toggleProjectsCollapsed(): void;
+  toggleSectionCollapsed(sectionKey: string): void;
   newSessionProject(group: ProjectGroup): void;
   showAllHidden(): void;
   togglePinSession(session: Session): void;
@@ -53,14 +65,227 @@ export interface Actions {
   openSessionMenu(session: Session, event: UiEvent): Promise<void>;
   openProjectMenu(group: ProjectGroup, event: UiEvent): Promise<void>;
   openHeaderMenu(event: UiEvent): Promise<void>;
+  toggleProjectSearch(group: ProjectGroup): void;
+  closeProjectSearch(): void;
+  searchQueryChanged(): void;
+  projectSearchState(groupKey: string): ProjectSearchState | null;
+  loadMoreProjectSearch(): void;
 }
 
 export function createActions(deps: ActionsDeps): Actions {
   const { services, stores, changed } = deps;
+  const searchEditor = deps.searchEditor || null;
   let progressMap: SessionProgressMap = {};
+  let searchContext: { key: string; server: string; directory: string } | null = null;
+  let searchRequestSeq = 0;
+  let lastSearchFetchKey = "";
+  let searchState: ProjectSearchState = {
+    query: "",
+    loading: false,
+    error: "",
+    results: [],
+    archived: {},
+    nextCursor: null,
+  };
+
+  const emptySearchState = (query: string): ProjectSearchState => ({
+    query,
+    loading: false,
+    error: "",
+    results: [],
+    archived: {},
+    nextCursor: null,
+  });
+
+  const remoteSession = (raw: any, server: string, fallbackDirectory: string): Session => {
+    const time = raw && typeof raw.time === "object" && raw.time ? raw.time : {};
+    const location = raw && typeof raw.location === "object" && raw.location ? raw.location : {};
+    const updated = typeof time.updated === "number" ? time.updated : typeof time.created === "number" ? time.created : 0;
+    const created = typeof time.created === "number" ? time.created : updated;
+    return {
+      id: String(raw.id),
+      serverId: server,
+      directory: typeof location.directory === "string" ? location.directory : fallbackDirectory,
+      title: typeof raw.title === "string" && raw.title ? raw.title : "Untitled session",
+      parentId: undefined,
+      projectId: typeof raw.projectID === "string" ? raw.projectID : undefined,
+      busy: false,
+      version: 0,
+      messagesVersion: 0,
+      cost: 0,
+      created,
+      updated,
+      status: "idle",
+    } as Session;
+  };
+
+  const SEARCH_PAGE_SIZE = 100;
+  const runProjectSearch = async (
+    context: { key: string; server: string; directory: string },
+    query: string,
+    append: boolean,
+    cursor?: string | null,
+  ): Promise<void> => {
+    if (append && (searchState.loading || !searchState.nextCursor)) return;
+    const seq = ++searchRequestSeq;
+    if (!context.directory) {
+      if (!append) {
+        searchState = emptySearchState(query);
+        changed.Fire();
+      }
+      return;
+    }
+    const previousResults = append ? searchState.results : [];
+    const previousArchived = append ? searchState.archived : {};
+    searchState = append
+      ? { ...searchState, loading: true, error: "" }
+      : { query, loading: true, error: "", results: [], archived: {}, nextCursor: null };
+    changed.Fire();
+
+    const params = [
+      "parentID=null",
+      "order=desc",
+      "limit=" + SEARCH_PAGE_SIZE,
+      "directory=" + services.server.EncodeUri(context.directory),
+    ];
+    if (query) params.push("search=" + services.server.EncodeUri(query));
+    if (cursor) params.push("cursor=" + services.server.EncodeUri(cursor));
+    let res: ServerResponse<any> | null = null;
+    try {
+      res = await services.server.RequestAsync("GET", "/api/session?" + params.join("&"), undefined, { server: context.server });
+    } catch {
+      res = null;
+    }
+    if (seq !== searchRequestSeq) return;
+    if (!res || !res.ok) {
+      searchState = {
+        ...searchState,
+        loading: false,
+        error: res && res.error ? res.error : "The server could not list sessions",
+      };
+      changed.Fire();
+      return;
+    }
+    const body: any = res.json;
+    const rows = body && Array.isArray(body.data) ? body.data : Array.isArray(body) ? body : [];
+    const archived: Record<string, boolean> = Object.assign({}, previousArchived);
+    const seen = new Set(previousResults.map((item) => item.id));
+    const added: Session[] = [];
+    for (const raw of rows) {
+      if (!raw || typeof raw.id !== "string" || raw.id.length === 0 || raw.parentID) continue;
+      if (seen.has(raw.id)) continue;
+      seen.add(raw.id);
+      const session = remoteSession(raw, context.server, context.directory);
+      archived[sessionKeyOf(session)] = !!(raw.time && typeof raw.time.archived === "number");
+      added.push(session);
+    }
+    searchState = {
+      query,
+      loading: false,
+      error: "",
+      results: append ? previousResults.concat(added) : added,
+      archived,
+      // The server always returns a next cursor for a non-empty page, so only offer Load more
+      // when the page was full and a cursor is present.
+      nextCursor:
+        rows.length >= SEARCH_PAGE_SIZE && body && body.cursor && typeof body.cursor.next === "string"
+          ? body.cursor.next
+          : null,
+    };
+    changed.Fire();
+  };
+
+  const closeProjectSearch = (): void => {
+    searchContext = null;
+    lastSearchFetchKey = "";
+    searchRequestSeq++;
+    if (stores.searchProject.Get() !== "") stores.searchProject.Set("");
+    if (searchEditor) {
+      try {
+        searchEditor.Blur();
+        searchEditor.SetText("");
+      } catch {
+        // Editor may already be gone during teardown.
+      }
+    }
+    searchState = emptySearchState("");
+    changed.Fire();
+  };
+
+  const searchQueryChanged = (): void => {
+    if (!searchContext) return;
+    const query = String(searchEditor && typeof searchEditor.Text === "function" ? searchEditor.Text() : "").trim();
+    const fetchKey = searchContext.key + "\u0000" + query;
+    if (lastSearchFetchKey === fetchKey) return;
+    lastSearchFetchKey = fetchKey;
+    void runProjectSearch(searchContext, query, false);
+  };
+
+  const toggleProjectSearch = (group: ProjectGroup): void => {
+    if (stores.searchProject.Get() === group.key) {
+      closeProjectSearch();
+      return;
+    }
+    searchContext = { key: group.key, server: group.server, directory: group.directory };
+    lastSearchFetchKey = group.key + "\u0000";
+    searchState = { query: "", loading: true, error: "", results: [], archived: {}, nextCursor: null };
+    if (searchEditor) {
+      try {
+        searchEditor.SetText("");
+      } catch {
+        // The editor may be unavailable during teardown.
+      }
+    }
+    stores.searchProject.Set(group.key);
+    const expanded = stringList(stores.expanded.Get());
+    if (!expanded.includes(group.key)) stores.expanded.Set(expanded.concat(group.key));
+    if (searchEditor) {
+      try {
+        searchEditor.Focus();
+      } catch {
+        // Focus is optional when the field is not mounted yet.
+      }
+    }
+    void runProjectSearch(searchContext, "", false);
+  };
+
+  const projectSearchState = (groupKey: string): ProjectSearchState | null => {
+    if (!searchContext || searchContext.key !== groupKey) return null;
+    if (stores.searchProject.Get() !== groupKey) return null;
+    return searchState;
+  };
+
+  const loadMoreProjectSearch = (): void => {
+    if (!searchContext || searchState.loading || !searchState.nextCursor) return;
+    void runProjectSearch(searchContext, searchState.query, true, searchState.nextCursor);
+  };
 
   const hiddenNow = (): number =>
     hiddenCount(services.sessions.List({ server: "*" }), plainObject(stores.hidden.Get()) as HiddenMap, Date.now());
+
+  const copyText = (text: string): void => {
+    try {
+      if (services.system && typeof services.system.CopyText === "function") {
+        services.system.CopyText(text);
+        return;
+      }
+    } catch {
+      // Fall through to the error toast.
+    }
+    services.toast.Error("Copy failed", "The clipboard is unavailable on this host");
+  };
+
+  const revealPath = (path: string): void => {
+    try {
+      if (services.system && typeof services.system.Reveal === "function") {
+        services.system.Reveal(path);
+        return;
+      }
+    } catch {
+      // Fall through to the error toast.
+    }
+    services.toast.Error("Reveal failed", "This host cannot reveal files");
+  };
 
   const toggleList = (value: unknown, key: string): string[] => toggled(stringList(value), key);
 
@@ -104,6 +329,12 @@ export function createActions(deps: ActionsDeps): Actions {
       services.toast.Error("Rename failed", res && res.error ? res.error : "The server rejected the rename");
       return;
     }
+    if (searchState.results.some((item) => item.id === session.id)) {
+      searchState = {
+        ...searchState,
+        results: searchState.results.map((item) => (item.id === session.id ? { ...item, title } : item)),
+      };
+    }
     changed.Fire();
   };
 
@@ -117,8 +348,18 @@ export function createActions(deps: ActionsDeps): Actions {
     const payload = json && typeof json === "object" && "data" in json ? json.data : json;
     const rawTitle = String((payload && payload.info && payload.info.title) || session.title || "session");
     const name = sanitizeFileName(rawTitle) || sanitizeFileName("session-" + session.id) || "session";
-    const saved = await services.workspace.SaveFileAsAsync(name + ".json", JSON.stringify(payload, null, 2));
+    if (!services.workspace || typeof services.workspace.SaveFileAsAsync !== "function") {
+      services.toast.Error("Export failed", "This host cannot save files");
+      return;
+    }
+    let saved = false;
+    try {
+      saved = await services.workspace.SaveFileAsAsync(name + ".json", JSON.stringify(payload, null, 2));
+    } catch {
+      saved = false;
+    }
     if (saved) services.toast.Success("Session exported", name + ".json");
+    else services.toast.Error("Export failed", "The file was not saved");
   };
 
   const deleteSession = async (session: Session): Promise<void> => {
@@ -143,6 +384,15 @@ export function createActions(deps: ActionsDeps): Actions {
       }
     }
     forgetSession(session);
+    if (searchState.results.some((item) => item.id === session.id)) {
+      const archived = Object.assign({}, searchState.archived);
+      delete archived[sessionKeyOf(session)];
+      searchState = {
+        ...searchState,
+        results: searchState.results.filter((item) => item.id !== session.id),
+        archived,
+      };
+    }
     changed.Fire();
   };
 
@@ -199,7 +449,7 @@ export function createActions(deps: ActionsDeps): Actions {
 
   const movePinnedProject = (group: ProjectGroup, delta: number): void => {
     const list = stringList(stores.pinned.Get());
-    const next = swapMoved(list, group.key, delta);
+    const next = swapMoved(list, groupStoredKey(group, list), delta);
     if (next !== list) stores.pinned.Set(next);
   };
 
@@ -349,15 +599,15 @@ export function createActions(deps: ActionsDeps): Actions {
   const runSessionAction = async (picked: string, session: Session): Promise<void> => {
     if (picked === "rename") return renameSession(session);
     if (picked === "copy:id") {
-      services.system.CopyText(session.id);
+      copyText(session.id);
       return;
     }
     if (picked === "copy:title") {
-      services.system.CopyText(session.title || "");
+      copyText(session.title || "");
       return;
     }
     if (picked === "copy:project") {
-      services.system.CopyText(session.projectId || "");
+      copyText(session.projectId || "");
       return;
     }
     if (picked === "export") return exportSession(session);
@@ -391,11 +641,11 @@ export function createActions(deps: ActionsDeps): Actions {
   // --- Project and header operations ---------------------------------------------------------
 
   const toggleProject = (group: ProjectGroup): void => {
-    stores.expanded.Set(toggleList(stores.expanded.Get(), group.key));
+    stores.expanded.Set(toggleGroupKey(stringList(stores.expanded.Get()), group));
   };
 
   const togglePinProject = (group: ProjectGroup): void => {
-    stores.pinned.Set(toggleList(stores.pinned.Get(), group.key));
+    stores.pinned.Set(toggleGroupKey(stringList(stores.pinned.Get()), group));
   };
 
   // One-shot scroll-to-revealed-bottom request set only when Show more / Show all expands. It is
@@ -409,8 +659,8 @@ export function createActions(deps: ActionsDeps): Actions {
   };
 
   const toggleShowAll = (group: ProjectGroup): void => {
-    const next = toggleList(stores.showAll.Get(), group.key);
-    if (next.includes(group.key)) revealScrollPending = true;
+    const next = toggleGroupKey(stringList(stores.showAll.Get()), group);
+    if (groupHasKey(group, next)) revealScrollPending = true;
     stores.showAll.Set(next);
   };
 
@@ -424,6 +674,10 @@ export function createActions(deps: ActionsDeps): Actions {
     stores.projectsCollapsed.Set(stores.projectsCollapsed.Get() !== true);
   };
 
+  const toggleSectionCollapsed = (sectionKey: string): void => {
+    stores.collapsedSections.Set(toggleList(stores.collapsedSections.Get(), sectionKey));
+  };
+
   const newSessionProject = (group: ProjectGroup): void => {
     if (group.directory) services.tabs.Open({ server: group.server || undefined, directory: group.directory, focus: true });
   };
@@ -435,6 +689,10 @@ export function createActions(deps: ActionsDeps): Actions {
   const runProjectAction = (picked: string, group: ProjectGroup): void => {
     if (picked === "new-session") {
       newSessionProject(group);
+      return;
+    }
+    if (picked === "search") {
+      toggleProjectSearch(group);
       return;
     }
     if (picked === "pin") {
@@ -454,19 +712,19 @@ export function createActions(deps: ActionsDeps): Actions {
       return;
     }
     if (picked === "copy-path") {
-      if (group.directory) services.system.CopyText(group.directory);
+      if (group.directory) copyText(group.directory);
       return;
     }
     if (picked === "copy-name") {
-      services.system.CopyText(group.name);
+      copyText(group.name);
       return;
     }
     if (picked === "copy-id") {
-      if (group.projectId) services.system.CopyText(group.projectId);
+      if (group.projectId) copyText(group.projectId);
       return;
     }
     if (picked === "reveal") {
-      if (group.directory) services.system.Reveal(group.directory);
+      if (group.directory) revealPath(group.directory);
       return;
     }
   };
@@ -500,11 +758,14 @@ export function createActions(deps: ActionsDeps): Actions {
 
   const openProjectMenu = (group: ProjectGroup, event: UiEvent): Promise<void> => {
     const pinnedList = stringList(stores.pinned.Get());
+    const storedPinKey = groupStoredKey(group, pinnedList);
+    const pinned = pinnedList.includes(storedPinKey);
     const items = projectMenuItems(group, {
-      pinned: pinnedList.includes(group.key),
-      pinnedIndex: pinnedList.indexOf(group.key),
+      pinned,
+      pinnedIndex: pinned ? pinnedList.indexOf(storedPinKey) : -1,
       pinnedCount: pinnedList.length,
-      open: stringList(stores.expanded.Get()).includes(group.key),
+      open: groupHasKey(group, stringList(stores.expanded.Get())),
+      searching: stores.searchProject.Get() === group.key,
       revealLabel: deps.revealLabel,
     });
     return openMenuAt(event, "Project actions", items, (picked) => runProjectAction(picked, group));
@@ -573,6 +834,7 @@ export function createActions(deps: ActionsDeps): Actions {
     toggleProjectListShowAll,
     consumeRevealScroll,
     toggleProjectsCollapsed,
+    toggleSectionCollapsed,
     newSessionProject,
     showAllHidden,
     togglePinSession,
@@ -599,6 +861,11 @@ export function createActions(deps: ActionsDeps): Actions {
     openSessionMenu,
     openProjectMenu,
     openHeaderMenu,
+    toggleProjectSearch,
+    closeProjectSearch,
+    searchQueryChanged,
+    projectSearchState,
+    loadMoreProjectSearch,
   };
 }
 

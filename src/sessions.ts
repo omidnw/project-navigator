@@ -2,7 +2,7 @@
 
 import { RANK_BUSY, RANK_ERROR, RANK_IDLE, RANK_NEEDS } from "./constants";
 import type { GroupBucket, SessionState, SortMode } from "./constants";
-import { baseName, sessionKey } from "./format";
+import { baseName, normalizeDirectory, sessionKey } from "./format";
 
 /** A persisted hidden-session rule. */
 export interface HiddenRule {
@@ -17,10 +17,14 @@ export type HiddenMap = Record<string, HiddenRule>;
 export interface ProjectGroup {
   /** Stable identity: server + scope (project id, else directory). */
   key: string;
+  /** Every merged constituent key; `key` is the stable representative. */
+  keys: string[];
   server: string;
   /** projectId when the sessions belong to a project, else the directory, else "unknown". */
   scope: string;
   projectId: string;
+  /** Every project id merged into this row (duplicate records for the same path). */
+  projectIds: string[];
   directory: string;
   sessions: Session[];
   name: string;
@@ -32,6 +36,18 @@ export interface ProjectGroup {
   image: string;
   /** Color token for the letter-tile fallback. */
   tile: SemanticToken;
+}
+
+/**
+ * Sessions OpenCode manages itself (home-memory maintenance and `flow:` automation rows).
+ * Hidden from this plugin by default; the Sessions settings toggle reveals them on request.
+ */
+export function isManagedSession(session: Pick<Session, "title"> | null | undefined): boolean {
+  if (!session) return false;
+  const title = typeof session.title === "string" ? session.title.trim() : "";
+  if (!title) return false;
+  if (title.toLowerCase() === "memory maintenance") return true;
+  return title.startsWith("flow:");
 }
 
 export function isNeeds(session: Session): boolean {
@@ -97,8 +113,9 @@ export function hiddenCount(sessions: Session[], hidden: HiddenMap, now: number)
 }
 
 /**
- * Buckets top-level sessions by server + project. Subagent sessions are skipped.
- * Pinned sessions sort first, muted sessions rank as idle, and project counts ignore muted ones.
+ * Buckets top-level sessions by server + project, then merges duplicate project records that
+ * share the same normalized folder path. Subagent sessions are skipped. Pinned sessions sort
+ * first, muted sessions rank as idle, and project counts ignore muted ones.
  */
 export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKeys: string[]): ProjectGroup[] {
   if (!Array.isArray(sessions)) return [];
@@ -107,19 +124,21 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
   for (const key of pinnedKeys) {
     if (!pinOrder.has(key)) pinOrder.set(key, pinOrder.size);
   }
-  const groups = new Map<string, ProjectGroup>();
+  const raw = new Map<string, ProjectGroup>();
   for (const session of sessions) {
     if (!session || session.parentId) continue;
     const server = session.serverId || "local";
     const scope = session.projectId || session.directory || "unknown";
     const key = server + "::" + scope;
-    let group = groups.get(key);
+    let group = raw.get(key);
     if (!group) {
       group = {
         key,
+        keys: [key],
         server,
         scope,
         projectId: typeof session.projectId === "string" ? session.projectId : "",
+        projectIds: [],
         directory: typeof session.directory === "string" ? session.directory : "",
         sessions: [],
         name: "",
@@ -130,15 +149,58 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
         image: "",
         tile: "avatar-orange",
       };
-      groups.set(key, group);
+      raw.set(key, group);
     }
+    if (group.projectId && !group.projectIds.includes(group.projectId)) group.projectIds.push(group.projectId);
     group.sessions.push(session);
     if (typeof session.directory === "string" && session.directory.length > 0 && (group.directory.length === 0 || session.directory.length < group.directory.length)) {
       group.directory = session.directory;
     }
   }
+
+  // Duplicate project ids can exist for the same folder (for example after a project row is
+  // re-created). Merge those groups by server + normalized directory, keeping the smallest key
+  // as the stable representative so the row key does not jump between renders.
+  const buckets = new Map<string, ProjectGroup[]>();
+  for (const group of raw.values()) {
+    const directory = normalizeDirectory(group.directory);
+    const mergeKey = directory ? group.server + "::dir::" + directory : "key::" + group.key;
+    const bucket = buckets.get(mergeKey);
+    if (bucket) bucket.push(group);
+    else buckets.set(mergeKey, [group]);
+  }
+
   const projects: ProjectGroup[] = [];
-  for (const group of groups.values()) {
+  for (const bucket of buckets.values()) {
+    bucket.sort((a, b) => a.key.localeCompare(b.key));
+    const primary = bucket[0];
+    const projectIds: string[] = [];
+    for (const group of bucket) {
+      for (const id of group.projectIds) {
+        if (!projectIds.includes(id)) projectIds.push(id);
+      }
+    }
+    let directory = primary.directory;
+    for (const group of bucket) {
+      if (group.directory && (!directory || group.directory.length < directory.length)) directory = group.directory;
+    }
+    const group: ProjectGroup = {
+      key: primary.key,
+      keys: bucket.map((item) => item.key),
+      server: primary.server,
+      scope: primary.scope,
+      projectId: primary.projectId,
+      projectIds,
+      directory,
+      sessions: bucket.flatMap((item) => item.sessions),
+      name: "",
+      needs: 0,
+      busy: 0,
+      errors: 0,
+      updated: 0,
+      image: "",
+      tile: primary.tile || "avatar-orange",
+    };
     const server = group.server;
     const keyOf = (session: Session) => sessionKey(session.serverId || server, session.id);
     const rankIn = (session: Session) => (muted.has(keyOf(session)) ? RANK_IDLE : rankOf(session));
@@ -166,6 +228,27 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
   return projects;
 }
 
+const groupKeys = (group: ProjectGroup): string[] =>
+  group.keys && group.keys.length > 0 ? group.keys : [group.key];
+
+/** Whether any merged key of a project appears in a stored key list. */
+export function groupHasKey(group: ProjectGroup, keys: string[]): boolean {
+  return groupKeys(group).some((key) => keys.includes(key));
+}
+
+/** The stored key for a project, preserving an older merged-alias entry when present. */
+export function groupStoredKey(group: ProjectGroup, keys: string[]): string {
+  return groupKeys(group).find((key) => keys.includes(key)) || group.key;
+}
+
+/** Removes every merged alias when present, otherwise adds the stable representative key. */
+export function toggleGroupKey(keys: string[], group: ProjectGroup): string[] {
+  const aliases = groupKeys(group);
+  const next = keys.filter((key) => !aliases.includes(key));
+  if (next.length === keys.length) next.push(group.key);
+  return next;
+}
+
 /** Which Group by Status section a project belongs to. */
 export function projectBucket(group: ProjectGroup): GroupBucket {
   if (group.needs > 0 || group.errors > 0) return "needs";
@@ -179,9 +262,17 @@ export function sortProjects(projects: ProjectGroup[], pinnedKeys: string[], mod
   for (const key of pinnedKeys) {
     if (!pinOrder.has(key)) pinOrder.set(key, pinOrder.size);
   }
+  const pinIndexOf = (group: ProjectGroup): number | undefined => {
+    let best: number | undefined;
+    for (const key of groupKeys(group)) {
+      const index = pinOrder.get(key);
+      if (index != null && (best == null || index < best)) best = index;
+    }
+    return best;
+  };
   return projects.slice().sort((a, b) => {
-    const pinA = pinOrder.get(a.key);
-    const pinB = pinOrder.get(b.key);
+    const pinA = pinIndexOf(a);
+    const pinB = pinIndexOf(b);
     if (pinA != null || pinB != null) {
       if (pinA != null && pinB != null) return pinA - pinB;
       return pinA != null ? -1 : 1;

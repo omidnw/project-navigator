@@ -86,7 +86,18 @@ export function projectInfos(Server: ServerService, groups: ProjectGroup[], vers
   const out = new Map<string, ProjectInfoEntry>();
   for (const group of groups) {
     const entry = byServer.get(group.server);
-    const info = entry ? entry.projects.get(group.scope) || null : null;
+    let info: ProjectInfo | null = null;
+    if (entry) {
+      const ids = [group.scope, group.projectId, ...(group.projectIds || [])];
+      for (const id of ids) {
+        if (!id) continue;
+        const found = entry.projects.get(id);
+        if (found) {
+          info = found;
+          break;
+        }
+      }
+    }
     out.set(group.key, { info, generation: entry ? entry.generation : 0 });
   }
   return out;

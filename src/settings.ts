@@ -7,6 +7,7 @@ import {
   projectScrollOrDefault,
   projectStatusStyleOrDefault,
 } from "./constants";
+import { optionalService } from "./state";
 import type { Stores } from "./state";
 import { createUpdater, PLUGIN_REPO_URL, PLUGIN_VERSION } from "./update";
 import type { UpdateActivity, Updater } from "./update";
@@ -130,6 +131,10 @@ const TEXTS = {
   sessionDragHandles: {
     title: "Session drag handles",
     description: "Show grip on pinned session rows.",
+  },
+  managedSessions: {
+    title: "Show managed sessions",
+    description: "Show OpenCode-managed sessions such as Memory maintenance.",
   },
 };
 
@@ -330,6 +335,16 @@ function sessionSettingsRows(view: View, stores: Stores, prefix: string, tools: 
         (checked) => stores.sessionDragHandles.Set(checked),
       ),
     ),
+    ui.settingsRow(
+      { id: prefix + "-show-managed-sessions", ...TEXTS.managedSessions },
+      booleanControl(
+        view,
+        prefix + "-show-managed-sessions-control",
+        TEXTS.managedSessions.title,
+        stores.showManagedSessions.Get() === true,
+        (checked) => stores.showManagedSessions.Set(checked),
+      ),
+    ),
   ];
 }
 
@@ -356,6 +371,7 @@ function updateCard(view: View, key: string, updater: Updater, openLink: (event:
   const status = updater.status();
   const activity = updater.activity();
   const busy = updater.busy();
+  const canInstall = typeof updater.canInstall === "function" ? updater.canInstall() : true;
   return ui.settingsList(titled ? { key, title: "Updates" } : { key }, [
     ui.col({ key: key + "-content", w: "full", py: 14, gap: 8 }, [
       ui.text("Version " + PLUGIN_VERSION, { key: key + "-version", size: 12, color: "text-weak" }),
@@ -380,12 +396,22 @@ function updateCard(view: View, key: string, updater: Updater, openLink: (event:
           size: "small",
           label: "Update from GitHub",
           loading: activity.phase === "updating",
-          disabled: busy,
+          disabled: busy || !canInstall,
           onPress: view.Handler(async () => {
             await updater.update();
           }),
         }),
       ]),
+      ...(canInstall
+        ? []
+        : [
+            ui.text("Installing updates is available in OpenCode Desktop; checking for updates still works here.", {
+              key: key + "-desktop-only",
+              size: 12,
+              color: "text-weak",
+              wrap: true,
+            }),
+          ]),
       ui.rich(
         [
           "Repository: ",
@@ -416,7 +442,7 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
   const System = ctx.GetService("System");
   const Store = ctx.GetService("Store");
   const Http = ctx.GetService("Http");
-  const Process = ctx.GetService("Process");
+  const Process = optionalService<ProcessService>(ctx, "Process");
   const App = ctx.GetService("App");
   const settingsTab = Store.Memory<string>("settings-tab", "projects");
   const updateActivity = Store.Memory<UpdateActivity>("update-activity", { phase: "idle" });
@@ -456,6 +482,7 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         stores.sessionLimit.Version(),
         stores.pinnedSessionSection.Version(),
         stores.sessionDragHandles.Version(),
+        stores.showManagedSessions.Version(),
         settingsTab.Version(),
         stores.updateState.Version(),
         updateActivity.Version(),
@@ -560,6 +587,11 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         id: "project-sidebar-page-session-drag-handles",
         ...TEXTS.sessionDragHandles,
         keywords: "drag grip handle hide show session pinned reorder",
+      },
+      {
+        id: "project-sidebar-page-show-managed-sessions",
+        ...TEXTS.managedSessions,
+        keywords: "managed memory maintenance flow automation system internal sessions show hide",
       },
     ],
     render: (view) => {

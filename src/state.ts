@@ -2,14 +2,18 @@
 
 import type { HiddenMap } from "./sessions";
 
+/** Reads an optional host service; desktop-only services are absent on Web builds. */
+export function optionalService<T = any>(ctx: WindowContext, name: string): T | null {
+  try {
+    return (ctx.GetService as (service: string) => T)(name);
+  } catch {
+    return null;
+  }
+}
+
 /** Resolves the typed host services once for the window half. */
 export function createServices(ctx: WindowContext) {
-  let windows: WindowsService | null = null;
-  try {
-    windows = ctx.GetService("Windows");
-  } catch {
-    windows = null;
-  }
+  const windows = optionalService<WindowsService>(ctx, "Windows");
   return {
     sessions: ctx.GetService("Sessions"),
     tabs: ctx.GetService("Tabs"),
@@ -56,6 +60,9 @@ export function createStores(ctx: WindowContext) {
     projectListShowAll: Store.Value<boolean>("project-list-show-all", false),
     projectScroll: Store.Value<string>("project-scroll", "window"),
     updateState: Store.Value<import("./update").UpdateState>("update-state", {}),
+    collapsedSections: Store.Value<string[]>("collapsed-sections", []),
+    showManagedSessions: Store.Value<boolean>("show-managed-sessions", false),
+    searchProject: Store.Memory<string>("search-project", ""),
   };
 }
 

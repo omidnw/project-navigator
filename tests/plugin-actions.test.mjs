@@ -22,6 +22,7 @@ const ui = {
   image: (style, props, fallback) => ({ kind: "image", props: { ...style, ...props }, fallback }),
   select: (props) => ({ kind: "select", props }),
   switch: (props) => ({ kind: "switch", props }),
+  field: (props) => ({ kind: "field", props }),
   dragItem: (props, children) => ({ kind: "dragItem", props, children: children || [] }),
   dropZone: (props, children) => ({ kind: "dropZone", props, children: children || [] }),
   settingsRow: (props, control) => ({ kind: "settingsRow", props, control }),
@@ -42,6 +43,26 @@ globalThis.task = { delay() {} };
 
 let slot = null;
 let routedSession = null;
+let editorText = "";
+const editorChanged = [];
+const editorKeys = [];
+const searchEditor = {
+  Text: () => editorText,
+  SetText: (text) => {
+    editorText = String(text ?? "");
+    for (const cb of editorChanged.slice()) cb(editorText);
+  },
+  Version: () => 0,
+  Focus: () => {},
+  Blur: () => {},
+  Focused: () => false,
+  Changed: { Connect: (cb) => { editorChanged.push(cb); return { Disconnect() {} }; } },
+  KeyPressed: { Connect: (cb) => { editorKeys.push(cb); return { Disconnect() {} }; } },
+};
+const setSearchText = (text) => {
+  editorText = String(text ?? "");
+  for (const cb of editorChanged.slice()) cb(editorText);
+};
 const slots = [];
 const settings = [];
 const settingsPages = [];
@@ -134,6 +155,7 @@ const ctx = {
     throw new Error("service " + name);
   },
   CreateSignal: () => ({ Fire() {}, Version: () => 0 }),
+  CreateEditor: () => searchEditor,
   Disposing: { Connect() {} },
   AddSlot(spec) {
     const contribution = { spec, withdrawn: false, Withdraw() { this.withdrawn = true; } };
@@ -191,11 +213,56 @@ const check = (name, cond, extra) => { results.push((cond ? "PASS " : "FAIL ") +
       sanitizeFileName("name...") === "name",
     { path: sanitizeFileName("../\\evil\u0000name"), dots: sanitizeFileName(".."), hidden: sanitizeFileName(".hidden"), trailing: sanitizeFileName("name...") },
   );
+  const { groupSessions, groupHasKey, groupStoredKey, toggleGroupKey, sortProjects, isManagedSession } = await import("../src/sessions.ts");
+  check(
+    "managed session predicate matches Memory maintenance and flow automations",
+    isManagedSession({ title: "Memory maintenance" }) === true &&
+      isManagedSession({ title: "flow: nightly" }) === true &&
+      isManagedSession({ title: "Fix bug" }) === false &&
+      isManagedSession({ title: "" }) === false,
+  );
+  const merged = groupSessions(
+    [
+      { id: "m1", serverId: "local", projectId: "pa", directory: "/w/same/", title: "One", status: "idle", updated: 10 },
+      { id: "m2", serverId: "local", projectId: "pb", directory: "/w/same", title: "Two", status: "busy", updated: 20 },
+      { id: "m3", serverId: "other", projectId: "pc", directory: "/w/same", title: "Other server", status: "idle", updated: 30 },
+    ],
+    [],
+    [],
+  );
+  check(
+    "duplicate project records with the same path merge per server",
+    merged.length === 2 &&
+      merged.some((g) => g.key === "local::pa" && g.sessions.length === 2 && g.projectIds.includes("pa") && g.projectIds.includes("pb") && g.directory === "/w/same" && g.busy === 1) &&
+      merged.some((g) => g.key === "other::pc" && g.sessions.length === 1),
+    merged.map((g) => ({ key: g.key, sessions: g.sessions.length, ids: g.projectIds, directory: g.directory })),
+  );
+  const mergedGroup = merged.find((g) => g.key === "local::pa");
+  check(
+    "merged groups preserve alias pin and expand keys",
+    !!mergedGroup &&
+      mergedGroup.keys.includes("local::pa") &&
+      mergedGroup.keys.includes("local::pb") &&
+      groupHasKey(mergedGroup, ["local::pb"]) &&
+      groupStoredKey(mergedGroup, ["local::pb"]) === "local::pb" &&
+      groupStoredKey(mergedGroup, []) === "local::pa" &&
+      JSON.stringify(toggleGroupKey(["local::pb"], mergedGroup)) === "[]" &&
+      JSON.stringify(toggleGroupKey([], mergedGroup)) === '["local::pa"]',
+    mergedGroup && { keys: mergedGroup.keys },
+  );
+  const otherGroup = { ...mergedGroup, key: "local::pc", keys: ["local::pc"], name: "zed" };
+  const sortedByAlias = sortProjects([otherGroup, mergedGroup], ["local::pb"], "name");
+  check("pinned merged group sorts first through an alias key", sortedByAlias[0]?.key === "local::pa", sortedByAlias.map((g) => g.key));
 }
 
 state["expanded-projects"] = ["local::p1"];
 let tree = render();
 check("session row context frame", !!sessionFrame(tree, "s1")?.props.onContextMenu);
+{
+  const main = sessionFrame(tree, "s1");
+  const guide = main.children.find((n) => n.kind === "box" && n.props && n.props.key === "guide");
+  check("nested session rows draw a subtle guide rail", !!guide && guide.props.w === 1 && guide.props.h === 28 && guide.props.fill === "border-weak" && guide.props.ml === 8, guide && guide.props);
+}
 check("project main context frame", !!findFrame(tree, "main")?.props.onContextMenu);
 check("header toggle context frame", !!findFrame(tree, "toggle")?.props.onContextMenu);
 {
@@ -285,7 +352,7 @@ check("show hidden clears store", Object.keys(state["hidden-sessions"]).length =
 state["expanded-projects"] = [];
 nextPick = null; await fire(projectHandler, { x: 120, y: 160 });
 const ptitles = menuSpec.items.map((i) => i.title || i.kind);
-check("project menu titles", JSON.stringify(ptitles) === JSON.stringify(["New session", "separator", "Pin project", "Expand sessions", "separator", "Copy path", "Copy name", "Copy project ID", "Reveal in Finder"]), ptitles);
+check("project menu titles", JSON.stringify(ptitles) === JSON.stringify(["New session", "Search sessions", "separator", "Pin project", "Expand sessions", "separator", "Copy path", "Copy name", "Copy project ID", "Reveal in Finder"]), ptitles);
 for (const pick of ["copy-path", "copy-name", "copy-id", "reveal", "new-session", "pin"]) { nextPick = pick; await fire(projectHandler, { x: 120, y: 160 }); }
 state["expanded-projects"] = ["local::p1"];
 nextPick = "toggle"; await fire(projectHandler, { x: 120, y: 160 });
@@ -310,7 +377,7 @@ await wait();
 check("options menu opens anchored", menuSpec && menuSpec.anchorKey === "project-sidebar-sort" && menuSpec.label === "List options", menuSpec);
 check("options menu uses default below-right anchor like other menus", menuSpec && menuSpec.align == null && menuSpec.side == null, menuSpec);
 const optLabels = menuSpec.items.map((i) => i.title || i.kind);
-check("options menu titles", JSON.stringify(optLabels) === JSON.stringify(["Sort", "Group by", "Show on row", "Actions"]), optLabels);
+check("options menu titles", JSON.stringify(optLabels) === JSON.stringify(["Sort", "Group by", "Show", "Actions"]), optLabels);
 check("sort submenu", JSON.stringify(menuSpec.items[0].children.map((i) => [i.title, i.checked])) === JSON.stringify([["Running first", true], ["Recent activity", false], ["Name (A-Z)", false]]), menuSpec.items[0]);
 check("group submenu", JSON.stringify(menuSpec.items[1].children.map((i) => [i.title, i.checked])) === JSON.stringify([["Don't group", true], ["Status", false]]), menuSpec.items[1]);
 check("show submenu", JSON.stringify(menuSpec.items[2].children.map((i) => [i.title, i.checked])) === JSON.stringify([["Time", true]]), menuSpec.items[2]);
@@ -413,7 +480,7 @@ dialogTabNode.props.onChange({ value: "sessions" });
 const sessionsTabNode = dialogSpec.render(view, {});
 const sessionsTabTabs = walk(sessionsTabNode).find((n) => n.kind === "tabs");
 const sessionsTabLists = walk(sessionsTabNode).filter((n) => n.kind === "settingsList");
-check("settings dialog tabs switch to Sessions", state["settings-tab"] === "sessions" && sessionsTabTabs.props.value === "sessions" && sessionsTabLists.length === 1 && sessionsTabLists[0].props.key === "project-sidebar-settings-sessions" && sessionsTabLists[0].rows.length === 3, { state: state["settings-tab"], tabs: sessionsTabTabs.props.value, lists: sessionsTabLists.map((l) => [l.props.key, l.rows.length]) });
+check("settings dialog tabs switch to Sessions", state["settings-tab"] === "sessions" && sessionsTabTabs.props.value === "sessions" && sessionsTabLists.length === 1 && sessionsTabLists[0].props.key === "project-sidebar-settings-sessions" && sessionsTabLists[0].rows.length === 4, { state: state["settings-tab"], tabs: sessionsTabTabs.props.value, lists: sessionsTabLists.map((l) => [l.props.key, l.rows.length]) });
 sessionsTabTabs.props.onChange({ value: "about" });
 const aboutTabNode = dialogSpec.render(view, {});
 const aboutTabTabs = walk(aboutTabNode).find((n) => n.kind === "tabs");
@@ -443,7 +510,7 @@ check("settings dialog tabs switch to About with Updates and About cards", state
   const updatesNodes = nodesIn(updatesList.rows);
   const versionText = updatesNodes.find((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-version")?.content;
   const repoLink = updatesNodes.find((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "https://github.com/omidnw/project-navigator"));
-  check("updates card shows plugin version and repository link", versionText === "Version 1.0.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
+  check("updates card shows plugin version and repository link", versionText === "Version 1.1.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
   const checkButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check");
   const installButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install");
   check("updates card has check and install buttons", !!checkButton && !!installButton && checkButton.props.text === "Check for updates" && installButton.props.text === "Update from GitHub", { check: checkButton && checkButton.props, install: installButton && installButton.props });
@@ -490,7 +557,7 @@ check("settings dialog tabs return to Projects", state["settings-tab"] === "proj
 }
 const dialogControlNodes = nodesIn(dialogControls());
 const dialogScrollSelect = dialogControlNodes.find((c) => c.kind === "select" && c.props?.key === "project-sidebar-dialog-project-scroll-control");
-check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 6 && dialogControlNodes.filter((c) => c.kind === "switch").length === 4 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
+check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 6 && dialogControlNodes.filter((c) => c.kind === "switch").length === 5 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
 dialogScrollSelect.props.onChange({ value: "full" });
 const dialogScrollFullControl = dialogControls()[6];
 check("full-height scroll mode explains it has no scroll", state["project-scroll"] === "full" && walk(dialogScrollFullControl).some((n) => n.kind === "text" && /Full height has no scroll/.test(n.content || "")), { state: state["project-scroll"], control: walk(dialogScrollFullControl).map((n) => n.content || n.props?.value) });
@@ -633,6 +700,12 @@ check("session drag handles default on", sessionDragNode.kind === "switch" && se
 sessionDragNode.props.onChange({ checked: false });
 check("session drag handles switch writes store", state["session-drag-handles"] === false && dialogControls()[9].props.checked === false, state["session-drag-handles"]);
 state["session-drag-handles"] = true;
+let showManagedNode = dialogControls()[10];
+check("show managed sessions default off", showManagedNode.kind === "switch" && showManagedNode.props.checked === false, showManagedNode && showManagedNode.props);
+showManagedNode.props.onChange({ checked: true });
+check("show managed sessions switch writes store", state["show-managed-sessions"] === true && dialogControls()[10].props.checked === true, state["show-managed-sessions"]);
+showManagedNode.props.onChange({ checked: false });
+state["show-managed-sessions"] = false;
 
 // --- OpenCode action rows inside the plugin -------------------------------------------------
 state["projects-collapsed"] = false;
@@ -712,7 +785,7 @@ check("pinned project order wins over sort", projectNames(tree).join(",") === "b
 nextPick = null;
 await fire(projectFrame(tree, "local::p1").props.onContextMenu, { x: 120, y: 160 });
 const pinnedMenu = menuSpec.items.map((i) => [i.title || i.kind, i.enabled]);
-check("pinned project menu move entries", JSON.stringify(pinnedMenu.slice(2, 5)) === JSON.stringify([["Unpin project", null], ["Move up", true], ["Move down", false]]), pinnedMenu);
+check("pinned project menu move entries", JSON.stringify(pinnedMenu.slice(3, 6)) === JSON.stringify([["Unpin project", null], ["Move up", true], ["Move down", false]]), pinnedMenu);
 nextPick = "pin-up"; await fire(projectFrame(tree, "local::p1").props.onContextMenu, { x: 120, y: 160 });
 check("move pinned project up", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p1", "local::p2"]) && projectNames(render(tree)).join(",") === "alpha,beta", state["pinned-projects"]);
 state["pinned-projects"] = [];
@@ -738,13 +811,13 @@ state["sort-mode"] = "running";
 check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
 const pageNode = settingsPages[0].render(view, {});
 const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
-check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 3 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.0.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
+check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.1.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
 const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
 const pageControlNodes = nodesIn(pageControls);
-check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 6 && pageControlNodes.filter((c) => c.kind === "switch").length === 4 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
+check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 6 && pageControlNodes.filter((c) => c.kind === "switch").length === 5 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
 const pagePlacementSelect = selectIn(pageControls[0]);
 check("settings page controls read stores", pagePlacementSelect.props.value === state.placement || pagePlacementSelect.props.value === "header", pagePlacementSelect.props.value);
-check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 10, settingsPages[0].entries);
+check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 11, settingsPages[0].entries);
 await selectIn(pageControls[1]).props.onChange({ value: "12" });
 check("settings page control writes store", state["project-limit"] === "12", state["project-limit"]);
 state["project-limit"] = "all";
@@ -798,13 +871,13 @@ state["pinned-sessions"] = [];
   check("unhovered project has no hover gutter", !gutter(t), gutter(t) && gutter(t).props);
   p1Row(t).props.onHover({ entered: true });
   t = render();
-  check("hovered unpinned project reserves 56pt overlay gutter", !!gutter(t) && gutter(t).props.w === 56 && gutter(t).props.shrink === false, gutter(t) && gutter(t).props);
+  check("hovered unpinned project reserves 84pt overlay gutter", !!gutter(t) && gutter(t).props.w === 84 && gutter(t).props.shrink === false, gutter(t) && gutter(t).props);
   state["pinned-projects"] = ["local::p1"];
   t = render();
-  check("hovered pinned project reserves 78pt overlay gutter", !!gutter(t) && gutter(t).props.w === 78, gutter(t) && gutter(t).props);
+  check("hovered pinned project reserves 106pt overlay gutter", !!gutter(t) && gutter(t).props.w === 106, gutter(t) && gutter(t).props);
   state["project-drag-handles"] = false;
   t = render();
-  check("hover gutter shrinks to 56 when project drag handles hidden", !!gutter(t) && gutter(t).props.w === 56, gutter(t) && gutter(t).props);
+  check("hover gutter shrinks to 84 when project drag handles hidden", !!gutter(t) && gutter(t).props.w === 84, gutter(t) && gutter(t).props);
   state["project-drag-handles"] = true;
   state["pinned-projects"] = [];
   p1Row(t).props.onHover({ entered: false });
@@ -959,6 +1032,23 @@ tree = render();
     .filter((n) => n.kind === "row" && String(n.props?.key || "").startsWith("session-section:"))
     .map((n) => [walk(n).find((x) => x.kind === "text" && x.props?.key === "label")?.content, walk(n).find((x) => x.kind === "text" && x.props?.key === "count")?.content]);
   check("pinned session section counts", JSON.stringify(headingTexts) === JSON.stringify([["Pinned", "1"], ["Sessions", "1"]]), headingTexts);
+  const pinnedHeading = walk(tree).find((n) => n.kind === "row" && n.props?.key === "session-section:pinned:local::p1");
+  check(
+    "pinned session heading is collapsible without a chevron",
+    !!pinnedHeading && pinnedHeading.props.role === "button" && typeof pinnedHeading.props.onPress === "function" && pinnedHeading.props.label === "Pinned, 1, expanded" && !walk(pinnedHeading).some((n) => n.kind === "icon"),
+    pinnedHeading && pinnedHeading.props,
+  );
+  pinnedHeading.props.onPress();
+  tree = render();
+  const collapsedPinned = walk(tree).find((n) => n.kind === "row" && n.props?.key === "session-section:pinned:local::p1");
+  check(
+    "collapsing the pinned session heading hides only pinned rows",
+    (state["collapsed-sections"] || []).includes("sessions:local::p1:pinned") && collapsedPinned?.props?.label === "Pinned, 1, collapsed" && !sessionRow(tree, "s2") && !!sessionRow(tree, "s1"),
+    { collapsed: state["collapsed-sections"], label: collapsedPinned?.props?.label, order: sessionOrder(tree) },
+  );
+  collapsedPinned.props.onPress();
+  tree = render();
+  check("expanding the pinned session heading restores rows", !(state["collapsed-sections"] || []).includes("sessions:local::p1:pinned") && !!sessionRow(tree, "s2") && !!sessionRow(tree, "s1"), state["collapsed-sections"]);
 }
 state["pinned-session-section"] = false;
 tree = render();
@@ -1093,6 +1183,32 @@ tree = render();
     .filter((n) => n.kind === "row" && String(n.props?.key || "").startsWith("project-section:"))
     .map((n) => [walk(n).find((x) => x.kind === "text" && x.props?.key === "label")?.content, walk(n).find((x) => x.kind === "text" && x.props?.key === "count")?.content]);
   check("pinned projects section counts", JSON.stringify(headingTexts) === JSON.stringify([["Pinned", "1"], ["Projects", "1"]]), headingTexts);
+  const pinnedProjectsHeading = walk(tree).find((n) => n.kind === "row" && n.props?.key === "project-section:pinned");
+  check(
+    "pinned projects heading is collapsible without a chevron",
+    !!pinnedProjectsHeading && pinnedProjectsHeading.props.role === "button" && pinnedProjectsHeading.props.label === "Pinned, 1, expanded" && !walk(pinnedProjectsHeading).some((n) => n.kind === "icon"),
+    pinnedProjectsHeading && pinnedProjectsHeading.props,
+  );
+  pinnedProjectsHeading.props.onPress();
+  tree = render();
+  check(
+    "collapsing the pinned projects heading hides pinned rows",
+    (state["collapsed-sections"] || []).includes("projects:pinned") && projectNames(tree).join(",") === "alpha" && walk(tree).some((n) => n.props?.key === "project-section:pinned" && n.props?.label === "Pinned, 1, collapsed"),
+    { collapsed: state["collapsed-sections"], projects: projectNames(tree) },
+  );
+  const otherProjectsHeading = walk(tree).find((n) => n.kind === "row" && n.props?.key === "project-section:projects");
+  otherProjectsHeading.props.onPress();
+  tree = render();
+  check(
+    "collapsing the projects heading hides the remaining rows but keeps both headers",
+    (state["collapsed-sections"] || []).includes("projects:other") && projectNames(tree).length === 0 && walk(tree).some((n) => n.props?.key === "project-section:pinned") && walk(tree).some((n) => n.props?.key === "project-section:projects" && n.props?.label === "Projects, 1, collapsed"),
+    { collapsed: state["collapsed-sections"], projects: projectNames(tree) },
+  );
+  walk(tree).find((n) => n.props?.key === "project-section:pinned").props.onPress();
+  walk(tree).find((n) => n.props?.key === "project-section:projects").props.onPress();
+  state["collapsed-sections"] = [];
+  tree = render();
+  check("expanding project section headings restores rows", projectNames(tree).join(",") === "beta,alpha", projectNames(tree));
 }
 state["pinned-project-section"] = false;
 tree = render();
@@ -1109,6 +1225,309 @@ check("delete confirm dialog", calls.confirm && calls.confirm.title === "Delete 
 check("delete DELETE", delReq.method === "DELETE" && delReq.path === "/api/session/s1", delReq);
 check("delete closes tab", JSON.stringify(calls.tabCloses) === JSON.stringify(["tab1"]), calls.tabCloses);
 check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::s1") && !(state["muted-sessions"] || []).includes("local::s1"), { p: state["pinned-sessions"], m: state["muted-sessions"] });
+
+// --- Per-project session search including older and archived sessions -------------------------
+{
+  state["expanded-projects"] = [];
+  state["pinned-projects"] = [];
+  state["pinned-sessions"] = [];
+  state["muted-sessions"] = [];
+  state["hidden-sessions"] = {};
+  state["row-actions"] = ["pin"];
+  state["hide-action"] = "off";
+  setSearchText("");
+  let searchTree = render();
+  const searchBtn = iconButton(searchTree, "search-project:local::p1");
+  check(
+    "project hover overlay has a session search button",
+    !!searchBtn && searchBtn.props.icon === "magnifying-glass" && searchBtn.props.label === "Search sessions in alpha",
+    searchBtn && searchBtn.props,
+  );
+  nextRequestJson = {
+    ok: true,
+    status: 200,
+    json: {
+      data: [
+        { id: "old1", projectID: "p1", title: "Old archived task", time: { created: 10, updated: 20, archived: 30 }, location: { directory: "/w/alpha" } },
+        { id: "mem-old", projectID: "p1", title: "Memory maintenance", time: { created: 5, updated: 6, archived: 7 }, location: { directory: "/w/alpha" }, metadata: { homeMemoryMaintenance: true } },
+      ],
+      cursor: { next: "next-page" },
+    },
+  };
+  searchBtn.props.onPress();
+  await wait();
+  await wait();
+  const searchReq = calls.requests[calls.requests.length - 1];
+  check(
+    "project search requests all root sessions for the project folder",
+    searchReq.method === "GET" &&
+      searchReq.path === "/api/session?parentID=null&order=desc&limit=100&directory=%2Fw%2Falpha" &&
+      searchReq.options.server === "local",
+    searchReq,
+  );
+  searchTree = render();
+  const searchField = walk(searchTree).find((n) => n.kind === "field" && n.props?.key === "project-search-field:local::p1");
+  check(
+    "project search mode expands the project and renders its search field",
+    !!searchField && searchField.props.editor === searchEditor && searchField.props.icon === "magnifying-glass" && state["search-project"] === "local::p1" && (state["expanded-projects"] || []).includes("local::p1"),
+    { field: searchField && searchField.props, store: state["search-project"], expanded: state["expanded-projects"] },
+  );
+  const oldRow = sessionRow(searchTree, "old1");
+  const oldMain = sessionFrame(searchTree, "old1");
+  check(
+    "project search lists older archived sessions with an Archived marker",
+    !!oldRow && !!oldMain && walk(oldMain).some((n) => n.kind === "text" && n.props?.key === "archived" && n.content === "Archived") && typeof oldMain.props.onPress === "function",
+    oldMain && oldMain.props,
+  );
+  check(
+    "project search combines local and older sessions without duplicates",
+    !!sessionRow(searchTree, "s1") && !!sessionRow(searchTree, "s2") && !!sessionRow(searchTree, "old1") && !sessionRow(searchTree, "mem-old"),
+    sessionOrder(searchTree),
+  );
+  const statusRow = walk(searchTree).find((n) => n.kind === "row" && n.props?.key === "project-search-status:local::p1");
+  check(
+    "project search shows a result count and hides managed sessions by default",
+    !!statusRow && walk(statusRow).some((n) => n.kind === "text" && n.content === "3 sessions found"),
+    statusRow && walk(statusRow).map((n) => n.content),
+  );
+  state["show-managed-sessions"] = true;
+  searchTree = render();
+  check(
+    "project search reveals managed sessions when the setting is enabled",
+    !!sessionRow(searchTree, "mem-old") && !!sessionRow(searchTree, "old1"),
+    sessionOrder(searchTree),
+  );
+  state["show-managed-sessions"] = false;
+  searchTree = render();
+  oldMain.props.onPress();
+  const oldOpen = calls.tabOpens[calls.tabOpens.length - 1];
+  check(
+    "older session result opens in a tab",
+    oldOpen && oldOpen.sessionId === "old1" && oldOpen.server === "local" && oldOpen.focus === true,
+    oldOpen,
+  );
+
+  const oldPage = [
+    { id: "old1", projectID: "p1", title: "Old archived task", time: { created: 10, updated: 20, archived: 30 }, location: { directory: "/w/alpha" } },
+  ];
+  for (let i = 1; i < 100; i++) {
+    oldPage.push({ id: "old-filler-" + i, projectID: "p1", title: "Old filler " + i, time: { created: i, updated: i }, location: { directory: "/w/alpha" } });
+  }
+  nextRequestJson = {
+    ok: true,
+    status: 200,
+    json: { data: oldPage, cursor: { next: "next-page" } },
+  };
+  setSearchText("old");
+  await wait();
+  await wait();
+  const queryReq = calls.requests[calls.requests.length - 1];
+  check(
+    "project search sends the title query to the server",
+    queryReq.path === "/api/session?parentID=null&order=desc&limit=100&directory=%2Fw%2Falpha&search=old",
+    queryReq,
+  );
+  searchTree = render();
+  check(
+    "project search filters local rows and shows matching older sessions",
+    !sessionRow(searchTree, "s1") && !sessionRow(searchTree, "s2") && !!sessionRow(searchTree, "old1"),
+    sessionOrder(searchTree),
+  );
+  const loadMore = walk(searchTree).find((n) => n.kind === "row" && n.props?.key === "project-search-more:local::p1");
+  check("project search shows load more when the server has more pages", !!loadMore && loadMore.props.role === "button", loadMore && loadMore.props);
+  const oldPage2 = [
+    { id: "old2", projectID: "p1", title: "Even older task", time: { created: 1, updated: 5 }, location: { directory: "/w/alpha" } },
+  ];
+  for (let i = 1; i < 100; i++) {
+    oldPage2.push({ id: "old2-filler-" + i, projectID: "p1", title: "Filler two " + i, time: { created: i, updated: i }, location: { directory: "/w/alpha" } });
+  }
+  nextRequestJson = {
+    ok: true,
+    status: 200,
+    json: { data: oldPage2, cursor: { next: "next-page-2" } },
+  };
+  loadMore.props.onPress();
+  await wait();
+  await wait();
+  const moreReq = calls.requests[calls.requests.length - 1];
+  check(
+    "project search load more passes the pagination cursor",
+    moreReq.path.includes("cursor=next-page") && moreReq.path.includes("search=old"),
+    moreReq,
+  );
+  searchTree = render();
+  check(
+    "project search appends the next page of older sessions",
+    !!sessionRow(searchTree, "old1") && !!sessionRow(searchTree, "old2") && !!walk(searchTree).some((n) => n.props?.key === "project-search-more:local::p1"),
+    sessionOrder(searchTree),
+  );
+  const scrollRoot = walk(searchTree).find((n) => n.kind === "col" && n.props?.key === "project-sidebar");
+  const beforeScrollRequests = calls.requests.length;
+  scrollRoot.props.onScroll({ fy: 0.2 });
+  await wait();
+  await wait();
+  check("project search ignores scroll away from the bottom", calls.requests.length === beforeScrollRequests, calls.requests.length);
+  nextRequestJson = {
+    ok: true,
+    status: 200,
+    json: {
+      data: [{ id: "old3", projectID: "p1", title: "Oldest task", time: { created: 1, updated: 2 }, location: { directory: "/w/alpha" } }],
+      cursor: {},
+    },
+  };
+  scrollRoot.props.onScroll({ fy: 0.95 });
+  await wait();
+  await wait();
+  const scrollReq = calls.requests[calls.requests.length - 1];
+  check(
+    "project search infinite-scrolls the next page near the bottom",
+    typeof scrollRoot.props.onScroll === "function" && scrollReq.path.includes("cursor=next-page-2") && scrollReq.path.includes("search=old"),
+    scrollReq,
+  );
+  searchTree = render();
+  check(
+    "project search scroll load appends older rows and hides load more",
+    !!sessionRow(searchTree, "old3") && !walk(searchTree).some((n) => n.props?.key === "project-search-more:local::p1"),
+    sessionOrder(searchTree),
+  );
+
+  nextRequestJson = { ok: false, status: 500, error: "boom" };
+  setSearchText("zzz");
+  await wait();
+  await wait();
+  searchTree = render();
+  const errorRow = walk(searchTree).find((n) => n.kind === "row" && n.props?.key === "project-search-status:local::p1");
+  check(
+    "project search reports older-session server failures",
+    !!errorRow && walk(errorRow).some((n) => n.kind === "text" && String(n.content).includes("Older sessions unavailable: boom")),
+    errorRow && walk(errorRow).map((n) => n.content),
+  );
+
+  const closeSearch = iconButton(searchTree, "project-search-close:local::p1");
+  closeSearch.props.onPress();
+  searchTree = render();
+  check(
+    "closing project search restores the normal session list",
+    state["search-project"] === "" && !walk(searchTree).some((n) => n.props?.key === "project-search-field:local::p1") && !!sessionRow(searchTree, "s1"),
+    { store: state["search-project"], order: sessionOrder(searchTree) },
+  );
+
+  nextRequestJson = { ok: true, status: 200, json: { data: [], cursor: {} } };
+  nextPick = "search";
+  await fire(projectFrame(render(), "local::p1").props.onContextMenu, { x: 120, y: 160 });
+  await wait();
+  check(
+    "project context menu opens session search",
+    state["search-project"] === "local::p1" && (state["expanded-projects"] || []).includes("local::p1"),
+    { store: state["search-project"], expanded: state["expanded-projects"] },
+  );
+  for (const cb of editorKeys.slice()) cb("Escape");
+  check("Escape closes project search", state["search-project"] === "", state["search-project"]);
+  nextRequestJson = null;
+  await wait();
+  render();
+}
+
+// --- Managed OpenCode sessions are hidden by default and toggleable ---------------------------
+{
+  sessions.push(
+    { id: "mem1", serverId: "local", projectId: "p1", directory: "/w/alpha", title: "Memory maintenance", status: "idle", updated: 900, messagesVersion: 0 },
+    { id: "flow1", serverId: "local", projectId: "p1", directory: "/w/alpha", title: "flow: nightly build", status: "idle", updated: 901, messagesVersion: 0 },
+    { id: "managed-only", serverId: "local", projectId: "p9", directory: "/w/managed", title: "Memory maintenance", status: "idle", updated: 902, messagesVersion: 0 },
+  );
+  state["search-project"] = "";
+  state["expanded-projects"] = ["local::p1"];
+  state["pinned-projects"] = [];
+  state["show-managed-sessions"] = false;
+  let t = render();
+  check(
+    "managed sessions and managed-only projects are hidden by default",
+    !sessionRow(t, "mem1") && !sessionRow(t, "flow1") && !!sessionRow(t, "s1") && !projectNames(t).includes("managed"),
+    { order: sessionOrder(t), projects: projectNames(t) },
+  );
+  state["show-managed-sessions"] = true;
+  t = render();
+  check(
+    "show managed sessions setting reveals Memory maintenance, flow sessions, and their project",
+    !!sessionRow(t, "mem1") && !!sessionRow(t, "flow1") && projectNames(t).includes("managed"),
+    { order: sessionOrder(t), projects: projectNames(t) },
+  );
+  sessions.pop();
+  sessions.pop();
+  sessions.pop();
+  state["show-managed-sessions"] = false;
+  state["expanded-projects"] = [];
+  render();
+}
+
+// --- Merged project alias state, Web-safe optional services, and updater guard ----------------
+{
+  sessions.push({ id: "dup1", serverId: "local", projectId: "p1b", directory: "/w/alpha", title: "Duplicate project session", status: "idle", updated: 5, messagesVersion: 0 });
+  state["search-project"] = "";
+  state["expanded-projects"] = ["local::p1b"];
+  state["pinned-projects"] = ["local::p1b"];
+  state["show-all-projects"] = [];
+  const t = render();
+  const alphaCount = projectNames(t).filter((name) => name === "alpha").length;
+  const dupRow = sessionRow(t, "dup1");
+  const mergedPin = iconButton(t, "pin:local::p1");
+  check(
+    "merged duplicate projects render once and honor alias expand/pin state",
+    alphaCount === 1 && !!dupRow && mergedPin?.props?.pressed === true,
+    { names: projectNames(t), dup: !!dupRow, pin: mergedPin && mergedPin.props },
+  );
+  mergedPin.props.onPress();
+  check(
+    "toggling a merged project pin clears the legacy alias",
+    !(state["pinned-projects"] || []).includes("local::p1b") && !(state["pinned-projects"] || []).includes("local::p1"),
+    state["pinned-projects"],
+  );
+  sessions.pop();
+  state["expanded-projects"] = [];
+  state["pinned-projects"] = [];
+  state["show-all-projects"] = [];
+  render();
+
+  const { optionalService } = await import("../src/state.ts");
+  const { createUpdater } = await import("../src/update.ts");
+  const webCtx = {
+    GetService(name) {
+      if (name === "Process") throw new Error("there is no service Process");
+      return { name };
+    },
+  };
+  check(
+    "optional service lookup tolerates missing desktop-only services",
+    optionalService(webCtx, "Process") === null && optionalService(webCtx, "Http")?.name === "Http",
+    optionalService(webCtx, "Process"),
+  );
+  let updateState = {};
+  let updateActivity = { phase: "idle" };
+  const updateToasts = [];
+  const webUpdater = createUpdater({
+    http: {
+      FetchAsync: async (request) =>
+        request.responseType === "bytes"
+          ? { ok: true, status: 200, bytes: new Uint8Array([1, 2, 3]) }
+          : { ok: true, status: 200, json: { sha: "a".repeat(40), commit: { message: "msg", committer: { date: "now" } } } },
+    },
+    process: null,
+    app: { TempDir: () => "/tmp", WriteDataFileAsync: async () => ({ ok: true }) },
+    toast: { Success: () => {}, Error: (...args) => updateToasts.push(args) },
+    state: { Get: () => updateState, Set: (next) => { updateState = next; } },
+    activity: { Get: () => updateActivity, Set: (next) => { updateActivity = next; } },
+    platform: "web",
+  });
+  const webUpdated = await webUpdater.update();
+  check(
+    "updater disables desktop-only install when Process is unavailable",
+    webUpdater.canInstall() === false &&
+      webUpdated === false &&
+      String(updateActivity.message || "").includes("OpenCode Desktop") &&
+      updateToasts.length === 1,
+    { canInstall: webUpdater.canInstall(), webUpdated, activity: updateActivity, updateToasts },
+  );
+}
 
 // --- Native commands, session.row menu contributions, and 1.21 compatibility -------------------
 {

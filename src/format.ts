@@ -22,6 +22,15 @@ export function baseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+/** Normalizes a folder path so equivalent project directories compare equal. */
+export function normalizeDirectory(path: string | undefined): string {
+  if (typeof path !== "string") return "";
+  let value = path.trim().replace(/\\/g, "/");
+  value = value.replace(/\/+/g, "/");
+  if (value.length > 1 && value.endsWith("/")) value = value.slice(0, -1);
+  return value;
+}
+
 /** The first character of a name, uppercased, for letter tiles. */
 export function initialOf(name: string): string {
   const trimmed = String(name || "").trim();

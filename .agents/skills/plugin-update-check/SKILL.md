@@ -44,16 +44,16 @@ Decide whether Project Navigator still matches the installed OpenCode Desktop GU
    - Compare the host/SDK contract with `plugin.toml` `contract` (currently `1.22`).
    - If a Desktop binary is available, run a non-destructive headless plugin-index check from the repo root:
      `"<binary>" --plugin-index --plugin-dir "$PWD" --scene new-navigation-busy --script <fixture> --tree <tmp> --size 1400x900`
-     Confirm the index reports the manifest version from `plugin.toml` (currently `1.0.0`), the manifest contract, both `project-sidebar.*` commands, and no plugin load error.
+     Confirm the index reports the manifest version from `plugin.toml` (currently `1.1.0`), the manifest contract, both `project-sidebar.*` commands, and no plugin load error.
    - Flag update needed if a newer host/SDK contract is present, used APIs are missing/renamed, or a new API directly improves/affects sidebar slots, menus, drag/drop, stores, or UI widgets. Do not chase unrelated browser/model-picker features.
 
 4. **Run local verification**
    - `bun run typecheck`
-   - `bun test` (expect the full harness count to pass, currently 189 checks)
+   - `bun test` (expect the full harness count to pass, currently 280 checks)
    - Compare the installed runtime copy with the repo sources:
      `diff -rq src ~/.config/opencode/plugins/project-sidebar/src`
      and diff `plugin.toml`, `README.md`, `package.json`, `tsconfig.json`, `icons/`.
-   - Check that `plugin.toml` still has the current manifest version (currently `1.0.0`) and that `package.json` matches; bump only when the user explicitly asks for a release bump.
+   - Check that `plugin.toml` still has the current manifest version (currently `1.1.0`) and that `package.json` matches; bump only when the user explicitly asks for a release bump.
 
 5. **Decide and report**
    - **UP TO DATE** only when the manifest contract and used APIs match the installed stable/dev hosts and SDK, typecheck and tests pass, and the installed copy is in sync.
@@ -69,8 +69,8 @@ Decide whether Project Navigator still matches the installed OpenCode Desktop GU
        "stable": { "version": "...", "contract": "..." },
        "dev": { "version": "...", "contract": "..." },
        "sdk": { "version": "...", "contract": "..." },
-       "manifest": { "version": "1.0.0", "contract": "1.22" },
-       "checks": { "typecheck": "pass | fail", "tests": "189/189 | detail", "installedCopy": "in_sync | drift" },
+       "manifest": { "version": "1.1.0", "contract": "1.22" },
+       "checks": { "typecheck": "pass | fail", "tests": "280/280 | detail", "installedCopy": "in_sync | drift" },
        "findings": []
      }
      ```
@@ -90,7 +90,7 @@ Decide whether Project Navigator still matches the installed OpenCode Desktop GU
 
 - Default is a read-only assessment. Change code only when the user asks to update/fix something, or when a repository instruction explicitly authorizes the change.
 - Preserve existing compatibility guards for contract 1.21 hosts (`plugin.contract` check and `typeof ctx.AddCommand` / `typeof ctx.AddMenuItem` feature checks). Never remove them just because the current stable host is newer.
-- Keep the manifest plugin version in sync with `package.json` (currently `1.0.0`); bump only when the user explicitly asks for a version bump/release.
+- Keep the manifest plugin version in sync with `package.json` (currently `1.1.0`); bump only when the user explicitly asks for a version bump/release.
 - Never commit, push, or create a PR without explicit user approval. Never weaken assertions or skip checks to obtain green.
 - Do not put personal absolute paths, usernames, or machine-specific data into tracked repository files.
 - When OpenCode changes, read the official release notes, generated SDK types, and host source/code if available; do not guess API behavior.
