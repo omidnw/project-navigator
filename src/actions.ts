@@ -1,6 +1,8 @@
 // Imperative plugin actions: menus, session server operations, copy/reveal and store toggles.
 
-import { groupByOrDefault, hideActionOrDefault, HIDE_CHOICES, sortModeOrDefault } from "./constants";
+import { EDITOR_POPOVER_ID, groupByOrDefault, hideActionOrDefault, HIDE_CHOICES, sortModeOrDefault } from "./constants";
+import { detectEditors, openEditorFolder, prepareEditorIcons } from "./editors";
+import type { DetectedEditor } from "./editors";
 import { SETTINGS_DIALOG_ID } from "./settings";
 import { plainObject, sanitizeFileName, sessionKey, sessionKeyOf, stringList, toggled } from "./format";
 import { headerMenuItems, optionsMenuItems, projectMenuItems, sessionMenuItems } from "./menus";
@@ -26,6 +28,8 @@ export interface ActionsDeps {
   changed: ScriptSignal<[]>;
   /** "Reveal in Finder" / "Show in Explorer" / "Reveal in File Manager". */
   revealLabel: string;
+  /** Host platform name (`macos`, `windows`, `linux`, or `web`). */
+  platform: string;
   /** Shared search field editor created once per window. */
   searchEditor?: Editor | null;
 }
@@ -68,6 +72,8 @@ export interface Actions {
   openSessionMenu(session: Session, event: UiEvent, archived?: boolean): Promise<void>;
   openProjectMenu(group: ProjectGroup, event: UiEvent): Promise<void>;
   openHeaderMenu(event: UiEvent): Promise<void>;
+  editorsForPicker(): DetectedEditor[];
+  chooseEditor(editorId: string, directory: string): Promise<void>;
   toggleProjectSearch(group: ProjectGroup): void;
   closeProjectSearch(): void;
   searchQueryChanged(): void;
@@ -78,6 +84,32 @@ export interface Actions {
 export function createActions(deps: ActionsDeps): Actions {
   const { services, stores, changed } = deps;
   const searchEditor = deps.searchEditor || null;
+  const EDITOR_DETECTION_TTL_MS = 60_000;
+  let editorCache: { at: number; promise: Promise<DetectedEditor[]> } | null = null;
+  const loadEditors = (): Promise<DetectedEditor[]> => {
+    const now = Date.now();
+    if (editorCache && now - editorCache.at < EDITOR_DETECTION_TTL_MS) return editorCache.promise;
+    const promise = detectEditors({
+      platform: deps.platform,
+      process: services.process,
+      workspace: services.workspace,
+    }).catch(() => [] as DetectedEditor[]);
+    editorCache = { at: now, promise };
+    return promise;
+  };
+  task.delay(1, () => {
+    void loadEditors();
+  });
+  let preparedEditors: DetectedEditor[] = [];
+  let preparedSource: DetectedEditor[] | null = null;
+  const ensurePreparedEditors = async (): Promise<DetectedEditor[]> => {
+    const detected = await loadEditors();
+    if (preparedSource === detected) return preparedEditors;
+    const prepared = await prepareEditorIcons(detected, { platform: deps.platform, process: services.process });
+    preparedSource = detected;
+    preparedEditors = prepared;
+    return preparedEditors;
+  };
   let progressMap: SessionProgressMap = {};
   let searchContext: { key: string; server: string; directory: string } | null = null;
   let searchRequestSeq = 0;
@@ -736,7 +768,50 @@ export function createActions(deps: ActionsDeps): Actions {
     stores.hidden.Set({});
   };
 
-  const runProjectAction = (picked: string, group: ProjectGroup): void => {
+  const closeEditorPopover = (): void => {
+    try {
+      if (services.popover && typeof services.popover.Close === "function") services.popover.Close();
+    } catch {
+      // Popover may already be closed during teardown.
+    }
+  };
+
+  const chooseEditor = async (editorId: string, directory: string): Promise<void> => {
+    const editors = await ensurePreparedEditors();
+    const editor = editors.find((item) => item.id === editorId);
+    if (!editor) {
+      services.toast.Error("Open in editor failed", "The editor is no longer available");
+      return;
+    }
+    closeEditorPopover();
+    const result = await openEditorFolder(editor, directory, {
+      process: services.process,
+      workspace: services.workspace,
+      onError: (message) => services.toast.Error("Open in editor failed", message),
+    });
+    if (!result.ok) services.toast.Error("Open in editor failed", result.error || "Could not open " + editor.name);
+  };
+
+  const openEditorPicker = async (group: ProjectGroup, event: UiEvent): Promise<void> => {
+    if (!group.directory) return;
+    await ensurePreparedEditors();
+    if (!services.popover || typeof services.popover.Open !== "function") {
+      services.toast.Error("Open in editor", "This host cannot show the editor picker");
+      return;
+    }
+    try {
+      services.popover.Open({
+        id: EDITOR_POPOVER_ID,
+        x: event.x,
+        y: event.y,
+        data: { directory: group.directory },
+      });
+    } catch (err) {
+      services.toast.Error("Open in editor", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const runProjectAction = async (picked: string, group: ProjectGroup, event: UiEvent): Promise<void> => {
     if (picked === "new-session") {
       newSessionProject(group);
       return;
@@ -744,6 +819,9 @@ export function createActions(deps: ActionsDeps): Actions {
     if (picked === "search") {
       toggleProjectSearch(group);
       return;
+    }
+    if (picked === "open-in-editor") {
+      return openEditorPicker(group, event);
     }
     if (picked === "pin") {
       togglePinProject(group);
@@ -819,7 +897,7 @@ export function createActions(deps: ActionsDeps): Actions {
       searching: stores.searchProject.Get() === group.key,
       revealLabel: deps.revealLabel,
     });
-    return openMenuAt(event, "Project actions", items, (picked) => runProjectAction(picked, group));
+    return openMenuAt(event, "Project actions", items, (picked) => runProjectAction(picked, group, event));
   };
 
   const openHeaderMenu = (event: UiEvent): Promise<void> =>
@@ -932,6 +1010,8 @@ export function createActions(deps: ActionsDeps): Actions {
     openSessionMenu,
     openProjectMenu,
     openHeaderMenu,
+    editorsForPicker: () => preparedEditors,
+    chooseEditor,
     toggleProjectSearch,
     closeProjectSearch,
     searchQueryChanged,

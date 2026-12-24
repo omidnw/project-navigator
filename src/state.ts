@@ -18,6 +18,7 @@ export function createServices(ctx: WindowContext) {
     sessions: ctx.GetService("Sessions"),
     tabs: ctx.GetService("Tabs"),
     server: ctx.GetService("Server"),
+    servers: optionalService<ServersService>(ctx, "Servers"),
     menu: ctx.GetService("Menu"),
     commands: ctx.GetService("Commands"),
     app: ctx.GetService("App"),
@@ -26,6 +27,8 @@ export function createServices(ctx: WindowContext) {
     system: ctx.GetService("System"),
     workspace: ctx.GetService("Workspace"),
     images: ctx.GetService("Images"),
+    process: optionalService<ProcessService>(ctx, "Process"),
+    popover: optionalService<PopoverService>(ctx, "Popover"),
     windows,
   };
 }

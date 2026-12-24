@@ -1,13 +1,17 @@
 import { test, mock } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
 
-const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], tabFocus: [], dialogs: [], commandsRun: [], external: [], http: [], processes: [], dataWrites: [] };
+const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], tabFocus: [], dialogs: [], commandsRun: [], external: [], http: [], processes: [], dataWrites: [], popovers: [], popoverClosed: 0 };
 let nextPick = null, nextPrompt = null, nextConfirm = false;
 let nextRequestJson = null;
 let nextHttp = async () => ({ ok: false, status: 0, text: "", error: "offline" });
-let nextProcess = async () => ({ ok: true, code: 0, stdout: "", stderr: "" });
+const DETECTED_EDITORS_OUTPUT = "vscode\tlocation\t/Applications/Visual Studio Code.app\ncursor\tlocation\t/Applications/Cursor.app\n";
+let nextProcess = async () => ({ ok: true, code: 0, stdout: DETECTED_EDITORS_OUTPUT, stderr: "" });
 let routeKind = "session";
 let parentBounds = null;
 let menuSpec = null;
+let serverInfos = [{ key: "local", name: "This Computer", state: "ready", isLocal: true, current: true }];
+let serverChangedConnects = 0;
 const serverEventHandlers = {};
 const state = {};
 
@@ -71,6 +75,7 @@ const settingsPages = [];
 const dialogs = [];
 const commands = [];
 const pluginMenus = [];
+const popovers = [];
 const storeListeners = new Map();
 const ctx = {
   GetService(name) {
@@ -112,7 +117,22 @@ const ctx = {
         return nextRequestJson || { ok: true, status: 200, json: { data: { info: { title: "Fix bug" }, messages: [] } } };
       },
     };
-    if (name === "Images") return { Load: (s) => "img:" + s };
+    if (name === "Servers") return {
+      List: () => serverInfos,
+      Current: () => "local",
+      Health: () => null,
+      Connect: () => {},
+      Changed: { Connect: () => { serverChangedConnects += 1; return { Disconnect() {} }; } },
+    };
+    if (name === "Images") return {
+      Load: (s) => "img:" + s,
+      FromEncoded: (bytes) => "img:encoded:" + (bytes && bytes.length ? bytes.length : 0),
+    };
+    if (name === "Popover") return {
+      Open: (spec) => { calls.popovers.push(spec); },
+      Close: () => { calls.popoverClosed++; },
+      IsOpen: () => false,
+    };
     if (name === "App") return {
       Platform: "macos",
       Route: () => ({ kind: routeKind }),
@@ -176,6 +196,7 @@ const ctx = {
   AddDialog(spec) { dialogs.push(spec); return { Withdraw() {}, Refresh() {} }; },
   AddCommand(spec) { commands.push(spec); return { Withdraw() {}, Refresh() {} }; },
   AddMenuItem(spec) { pluginMenus.push(spec); return { Withdraw() {}, Refresh() {} }; },
+  AddPopover(spec) { popovers.push(spec); return { Withdraw() {}, Refresh() {} }; },
 };
 
 const mod = await import("../src/index.ts");
@@ -261,6 +282,279 @@ const check = (name, cond, extra) => { results.push((cond ? "PASS " : "FAIL ") +
   const otherGroup = { ...mergedGroup, key: "local::pc", keys: ["local::pc"], name: "zed" };
   const sortedByAlias = sortProjects([otherGroup, mergedGroup], ["local::pb"], "name");
   check("pinned merged group sorts first through an alias key", sortedByAlias[0]?.key === "local::pa", sortedByAlias.map((g) => g.key));
+
+  const { serverDisplay, groupProjectsByServer } = await import("../src/servers.ts");
+  const listedServers = {
+    List: () => [
+      { key: "local", name: "This Computer", state: "ready", isLocal: true, current: true },
+      { key: "remote", name: "Server B", label: "SSH", state: "ready", isLocal: false, current: false },
+    ],
+  };
+  const displayRemote = serverDisplay(listedServers, "remote");
+  check(
+    "server display resolves host names, badges and safe fallbacks",
+    displayRemote.name === "Server B" &&
+      displayRemote.label === "SSH" &&
+      serverDisplay(null, "local").name === "Local" &&
+      serverDisplay(null, "https://example.test:4096").name === "https://example.test:4096" &&
+      serverDisplay(null, "").name === "Server" &&
+      serverDisplay({ List: () => { throw new Error("offline"); } }, "remote").name === "remote" &&
+      serverDisplay({ List: () => [{ key: "x", name: "  " }] }, "x").name === "x" &&
+      serverDisplay({ List: () => "bad" }, "local").name === "Local" &&
+      displayRemote.label === "SSH" &&
+      serverDisplay(listedServers, "local").label === "",
+    { displayRemote, local: serverDisplay(listedServers, "local") },
+  );
+  const sectionProjects = [
+    { key: "local::p1", server: "local" },
+    { key: "remote::p1", server: "remote" },
+    { key: "local::p2", server: "local" },
+    { key: "zeta::p1", server: "zeta" },
+    { key: "alpha::p1", server: "alpha" },
+  ];
+  const sections = groupProjectsByServer(sectionProjects, listedServers);
+  check(
+    "projects group into ordered server sections preserving project order",
+    JSON.stringify(sections.map((s) => s.server)) === JSON.stringify(["local", "remote", "alpha", "zeta"]) &&
+      JSON.stringify(sections[0].projects.map((p) => p.key)) === JSON.stringify(["local::p1", "local::p2"]) &&
+      JSON.stringify(groupProjectsByServer([], listedServers)) === "[]" &&
+      groupProjectsByServer(sectionProjects, null).map((s) => s.server).join(",") === "alpha,local,remote,zeta" &&
+      serverChangedConnects >= 1,
+    { sections: sections.map((s) => [s.server, s.projects.map((p) => p.key)]), serverChangedConnects },
+  );
+}
+
+{
+  const { EDITOR_CATALOG, buildMacIconScript, buildUnixProbeScript, buildWindowsIconScript, buildWindowsProbeScript, decodeBase64, detectEditors, extractEditorIcon, normalizeEditorPlatform, openEditorFolder, prepareEditorIcons } = await import("../src/editors.ts");
+  const { projectMenuItems } = await import("../src/menus.ts");
+  check(
+    "editor platform normalization covers macOS, Windows, Linux and Web",
+    normalizeEditorPlatform("macos") === "macos" &&
+      normalizeEditorPlatform("darwin") === "macos" &&
+      normalizeEditorPlatform("windows") === "windows" &&
+      normalizeEditorPlatform("win32") === "windows" &&
+      normalizeEditorPlatform("linux") === "linux" &&
+      normalizeEditorPlatform("web") === null &&
+      normalizeEditorPlatform("") === null,
+  );
+  const unixScript = buildUnixProbeScript("macos");
+  const windowsScript = buildWindowsProbeScript();
+  check(
+    "editor probe scripts target installed editor locations and commands",
+    unixScript.includes("/Applications/Visual Studio Code.app") &&
+      unixScript.includes("$HOME/Applications/Cursor.app") &&
+      unixScript.includes("command -v 'subl'") &&
+      unixScript.includes("command -v 'idea'") &&
+      windowsScript.includes("%LOCALAPPDATA%\\Programs\\cursor\\Cursor.exe") &&
+      windowsScript.includes("Get-Command -Name 'code'") &&
+      windowsScript.includes("%ProgramFiles%\\JetBrains\\WebStorm*\\bin\\webstorm64.exe"),
+    { unix: unixScript.slice(0, 300), windows: windowsScript.slice(0, 300) },
+  );
+  const catalogIcons = [...new Set(EDITOR_CATALOG.map((entry) => entry.icon))];
+  const missingIcons = catalogIcons.filter((icon) => !existsSync("icons/" + icon + ".svg"));
+  const invalidIcons = catalogIcons.filter((icon) => {
+    if (missingIcons.includes(icon)) return false;
+    const svg = readFileSync("icons/" + icon + ".svg", "utf8");
+    return !svg.includes("currentColor") || /<script|<foreignObject|href\s*=|\son\w+\s*=/i.test(svg);
+  });
+  check("every catalog editor icon is a bundled currentColor SVG", missingIcons.length === 0 && invalidIcons.length === 0, { missingIcons, invalidIcons });
+
+  let macProbe = null;
+  const macEditors = await detectEditors({
+    platform: "macos",
+    process: {
+      RunAsync: async (spec) => {
+        macProbe = spec;
+        return { ok: true, stdout: "zed\tlocation\t/Applications/Zed.app\nvscode\tcommand\t/usr/local/bin/code\nsublime\tcommand\t/opt/homebrew/bin/subl\n", stderr: "" };
+      },
+    },
+    workspace: { OpenInApps: () => [{ id: "com.todesktop.230313mzl4w4u92", name: "Cursor" }], OpenIn: () => {} },
+  });
+  check(
+    "macOS detection merges host OpenInApps and process probe results in catalog order",
+    macProbe && macProbe.program === "/bin/sh" && macProbe.args[0] === "-c" &&
+      JSON.stringify(macEditors.map((e) => e.id)) === JSON.stringify(["vscode", "cursor", "zed", "sublime"]) &&
+      macEditors[0].launch?.program === "/usr/local/bin/code" &&
+      macEditors[1].hostAppId === "com.todesktop.230313mzl4w4u92" &&
+      macEditors[2].launch?.program === "open" &&
+      JSON.stringify(macEditors[2].launch?.args) === JSON.stringify(["-a", "/Applications/Zed.app"]) &&
+      macEditors.every((e) => e.icon.startsWith("editor-")),
+    macEditors,
+  );
+
+  let winProbe = null;
+  const winEditors = await detectEditors({
+    platform: "windows",
+    process: {
+      RunAsync: async (spec) => {
+        winProbe = spec;
+        return { ok: true, stdout: "vscode\tlocation\tC:\\Apps\\Code.exe\ncursor\tcommand\tC:\\Tools\\cursor.cmd\n", stderr: "" };
+      },
+    },
+  });
+  check(
+    "Windows detection runs a PowerShell probe and builds direct launch specs",
+    winProbe && winProbe.program === "powershell.exe" && winProbe.args.includes("-NoProfile") && winProbe.args.includes("-Command") &&
+      JSON.stringify(winEditors.map((e) => e.id)) === JSON.stringify(["vscode", "cursor"]) &&
+      winEditors[0].launch?.program === "C:\\Apps\\Code.exe" &&
+      winEditors[1].launch?.program === "C:\\Tools\\cursor.cmd",
+    { winProbe: winProbe && { program: winProbe.program, args: winProbe.args.slice(0, 4) }, winEditors },
+  );
+
+  let linuxProbe = null;
+  const linuxEditors = await detectEditors({
+    platform: "linux",
+    process: {
+      RunAsync: async (spec) => {
+        linuxProbe = spec;
+        return { ok: true, stdout: "cursor\tcommand\t/usr/bin/cursor\n", stderr: "" };
+      },
+    },
+  });
+  check(
+    "Linux detection runs the Unix probe and resolves command paths",
+    linuxProbe && linuxProbe.program === "/bin/sh" && linuxProbe.args[1].includes("command -v 'cursor'") &&
+      JSON.stringify(linuxEditors.map((e) => e.id)) === JSON.stringify(["cursor"]) &&
+      linuxEditors[0].launch?.program === "/usr/bin/cursor",
+    linuxEditors,
+  );
+
+  let webProbed = false;
+  const webEditors = await detectEditors({
+    platform: "web",
+    process: { RunAsync: async () => { webProbed = true; return { ok: true, stdout: "", stderr: "" }; } },
+  });
+  check("web platform detects no editors without probing", webEditors.length === 0 && webProbed === false, webEditors);
+
+  const hostOnly = await detectEditors({
+    platform: "macos",
+    process: null,
+    workspace: {
+      OpenInApps: () => [
+        { id: "some.vendor.bundle", name: "VS Code" },
+        { id: "com.google.android.studio", name: "Android Studio" },
+      ],
+      OpenIn: () => {},
+    },
+  });
+  check(
+    "host OpenInApps names and bundle ids map to editor catalog entries",
+    JSON.stringify(hostOnly.map((e) => e.id)) === JSON.stringify(["vscode", "android-studio"]) &&
+      hostOnly[0].hostAppId === "some.vendor.bundle" &&
+      hostOnly[1].hostAppId === "com.google.android.studio" &&
+      hostOnly.every((e) => !e.launch),
+    hostOnly,
+  );
+
+  const spawns = [];
+  const spawnResult = await openEditorFolder(
+    { id: "vscode", name: "Visual Studio Code", icon: "editor-vscode", launch: { program: "/usr/local/bin/code", args: [] } },
+    "/w/alpha",
+    { process: { Spawn: (spec) => spawns.push(spec) } },
+  );
+  check(
+    "openEditorFolder prefers detached Spawn for direct launches",
+    spawnResult.ok && spawns.length === 1 && spawns[0].program === "/usr/local/bin/code" &&
+      JSON.stringify(spawns[0].args) === JSON.stringify(["/w/alpha"]) && spawns[0].detached === true,
+    spawns,
+  );
+  const cmdSpawns = [];
+  await openEditorFolder(
+    { id: "cursor", name: "Cursor", icon: "editor-cursor", launch: { program: "C:\\Tools\\cursor.cmd", args: [] } },
+    "C:\\work\\app",
+    { process: { Spawn: (spec) => cmdSpawns.push(spec) } },
+  );
+  check(
+    "Windows .cmd editor launchers run through cmd.exe",
+    cmdSpawns.length === 1 && cmdSpawns[0].program === "cmd.exe" && cmdSpawns[0].args.includes("/c") &&
+      String(cmdSpawns[0].args[cmdSpawns[0].args.length - 1]).includes("C:\\work\\app"),
+    cmdSpawns,
+  );
+  const hostOpened = [];
+  const hostResult = await openEditorFolder(
+    { id: "zed", name: "Zed", icon: "editor-zed", hostAppId: "dev.zed.Zed" },
+    "/w/alpha",
+    { process: null, workspace: { OpenIn: (id, path) => hostOpened.push([id, path]) } },
+  );
+  check(
+    "openEditorFolder falls back to host OpenIn without a process launch",
+    hostResult.ok && JSON.stringify(hostOpened) === JSON.stringify([["dev.zed.Zed", "/w/alpha"]]),
+    hostOpened,
+  );
+  const missingFolder = await openEditorFolder(
+    { id: "vscode", name: "Visual Studio Code", icon: "editor-vscode", launch: { program: "open", args: ["-a", "X"] } },
+    "",
+    { process: null },
+  );
+  check("openEditorFolder rejects an empty folder", missingFolder.ok === false && /no project folder/.test(missingFolder.error || ""), missingFolder);
+
+  const baseProjectMenuState = { pinned: false, pinnedIndex: -1, pinnedCount: 0, open: false, searching: false, revealLabel: "Reveal in Finder" };
+  const noDirMenu = projectMenuItems({ directory: "" }, baseProjectMenuState);
+  const dirMenu = projectMenuItems({ directory: "/w/x" }, baseProjectMenuState);
+  const noDirItem = noDirMenu.find((i) => i.id === "open-in-editor");
+  const dirItem = dirMenu.find((i) => i.id === "open-in-editor");
+  check(
+    "project menu disables open in editor without a project folder",
+    noDirItem?.enabled === false && dirItem?.enabled === true && dirItem?.children === undefined && dirItem?.icon === "code",
+    { noDirItem, dirItem },
+  );
+
+  check(
+    "base64 icon decoding accepts valid PNG text and rejects invalid text",
+    JSON.stringify(Array.from(decodeBase64("aGVsbG8=") || [])) === JSON.stringify([104, 101, 108, 108, 111]) &&
+      decodeBase64("not base64!!") === null &&
+      decodeBase64("") === null,
+  );
+  const macIconScript = buildMacIconScript("/Applications/Cursor.app");
+  const winIconScript = buildWindowsIconScript("C:\\Apps\\Code.exe");
+  check(
+    "icon extraction scripts read macOS app ICNS and Windows executable icons as base64 PNG",
+    macIconScript.includes("app='/Applications/Cursor.app'") &&
+      macIconScript.includes("CFBundleIconFile") &&
+      macIconScript.includes("sips -s format png -Z 64") &&
+      macIconScript.includes("base64 < \"$tmp\"") &&
+      winIconScript.includes("System.Drawing.Icon") &&
+      winIconScript.includes("ExtractAssociatedIcon") &&
+      winIconScript.includes("$path = 'C:\\Apps\\Code.exe'") &&
+      winIconScript.includes("ToBase64String"),
+    { mac: macIconScript.slice(0, 300), win: winIconScript.slice(0, 300) },
+  );
+  const iconProcesses = [];
+  const extracted = await extractEditorIcon(
+    { id: "vscode", name: "Visual Studio Code", icon: "editor-vscode", launch: { program: "open", args: ["-a", "/Applications/Visual Studio Code.app"] } },
+    {
+      platform: "macos",
+      process: {
+        RunAsync: async (spec) => {
+          iconProcesses.push(spec);
+          return { ok: true, stdout: "aGVsbG8=\n", stderr: "" };
+        },
+      },
+    },
+  );
+  check(
+    "extractEditorIcon runs the macOS icon script and decodes PNG bytes",
+    !!extracted && extracted.length === 5 && iconProcesses.length === 1 && iconProcesses[0].program === "/bin/sh" &&
+      String(iconProcesses[0].args[1]).includes("sips -s format png"),
+    { extracted: extracted && Array.from(extracted), specs: iconProcesses.map((s) => ({ program: s.program, arg1: String(s.args?.[1] || "").slice(0, 60) })) },
+  );
+  const prepared = await prepareEditorIcons(
+    [
+      { id: "vscode", name: "Visual Studio Code", icon: "editor-vscode", launch: { program: "open", args: ["-a", "/Applications/Visual Studio Code.app"] } },
+      { id: "cursor", name: "Cursor", icon: "editor-cursor", hostIcon: "host-icon" },
+    ],
+    {
+      platform: "macos",
+      process: {
+        RunAsync: async () => ({ ok: true, stdout: "aGVsbG8=", stderr: "" }),
+      },
+    },
+  );
+  check(
+    "prepareEditorIcons enriches extracted icons and keeps host ImageIds",
+    prepared[0].iconPng?.length === 5 && prepared[1].iconPng === undefined && prepared[1].hostIcon === "host-icon",
+    prepared.map((e) => ({ id: e.id, png: e.iconPng?.length, hostIcon: e.hostIcon })),
+  );
 }
 
 state["expanded-projects"] = ["local::p1"];
@@ -387,7 +681,88 @@ check("show hidden clears store", Object.keys(state["hidden-sessions"]).length =
 state["expanded-projects"] = [];
 nextPick = null; await fire(projectHandler, { x: 120, y: 160 });
 const ptitles = menuSpec.items.map((i) => i.title || i.kind);
-check("project menu titles", JSON.stringify(ptitles) === JSON.stringify(["New session", "Search sessions", "separator", "Pin project", "Expand sessions", "separator", "Copy path", "Copy name", "Copy project ID", "Reveal in Finder"]), ptitles);
+check("project menu titles", JSON.stringify(ptitles) === JSON.stringify(["New session", "Search sessions", "Open in editor", "separator", "Pin project", "Expand sessions", "separator", "Copy path", "Copy name", "Copy project ID", "Reveal in Finder"]), ptitles);
+check(
+  "project menu open in editor is a picker action with the code icon",
+  menuSpec.items[2].id === "open-in-editor" && menuSpec.items[2].icon === "code" && menuSpec.items[2].enabled === true && menuSpec.items[2].children === undefined,
+  menuSpec.items[2],
+);
+{
+  const editorPopoverSpec = popovers.find((p) => p.id === "project-sidebar-editors");
+  check("editor picker popover is registered", !!editorPopoverSpec && editorPopoverSpec.title === "Open in editor", editorPopoverSpec && editorPopoverSpec.id);
+  let iconExtractions = 0;
+  nextProcess = async (spec) => {
+    const script = Array.isArray(spec.args) ? String(spec.args[spec.args.length - 1] || "") : "";
+    if (spec.program === "/bin/sh" && script.includes("sips -s format png")) {
+      iconExtractions++;
+      return { ok: true, code: 0, stdout: "aGVsbG8=\n", stderr: "" };
+    }
+    return { ok: true, code: 0, stdout: DETECTED_EDITORS_OUTPUT, stderr: "" };
+  };
+  const popoverCount = calls.popovers.length;
+  nextPick = "open-in-editor";
+  await fire(projectHandler, { x: 120, y: 160 });
+  const opened = calls.popovers[calls.popovers.length - 1];
+  check(
+    "project menu Open in editor opens the picker popover at the click point",
+    calls.popovers.length === popoverCount + 1 && opened.id === "project-sidebar-editors" && opened.x === 120 && opened.y === 160 && opened.data?.directory === "/w/alpha" && iconExtractions === 2,
+    { opened, iconExtractions },
+  );
+  const pickerNode = editorPopoverSpec.render(view, { data: { directory: "/w/alpha" } });
+  const pickerPanel = walk(pickerNode).find((n) => n.kind === "col" && n.props?.key === "editor-panel");
+  const rows = walk(pickerNode).filter((n) => n.kind === "row" && String(n.props?.key || "").startsWith("editor-row:"));
+  const vscodeRow = rows.find((n) => n.props?.key === "editor-row:vscode");
+  const vscodeImage = vscodeRow && walk(vscodeRow).find((n) => n.kind === "image");
+  check(
+    "editor picker renders a raised menu surface with extracted real app icons and bundled fallback",
+    !!pickerPanel &&
+      pickerPanel.props.fill === "surface-1" &&
+      pickerPanel.props.border === "border-weak" &&
+      pickerPanel.props.shadow === "floating" &&
+      pickerPanel.props.radius === 10 &&
+      rows.length === 2 &&
+      rows[0].props.label === "Open in Visual Studio Code" &&
+      rows[1].props.label === "Open in Cursor" &&
+      !!vscodeImage &&
+      String(vscodeImage.props.image || "").startsWith("img:encoded:") &&
+      !!vscodeImage.fallback &&
+      vscodeImage.fallback.kind === "icon" &&
+      vscodeImage.fallback.name === "editor-vscode",
+    { panel: pickerPanel && pickerPanel.props, rows: rows.map((r) => r.props.label), image: vscodeImage && vscodeImage.props },
+  );
+  const beforeClosed = calls.popoverClosed;
+  const beforeSelect = calls.processes.length;
+  await fire(vscodeRow.props.onPress, {});
+  await wait();
+  await wait();
+  const launch = calls.processes[calls.processes.length - 1];
+  check(
+    "choosing a picker editor closes the popover and opens the project folder",
+    calls.popoverClosed === beforeClosed + 1 &&
+      calls.processes.length === beforeSelect + 1 &&
+      launch.program === "open" &&
+      JSON.stringify(launch.args) === JSON.stringify(["-a", "/Applications/Visual Studio Code.app", "/w/alpha"]) &&
+      !calls.toasts.some((t) => t[1] === "Open in editor failed"),
+    { launch, closed: calls.popoverClosed - beforeClosed },
+  );
+  const toastCount = calls.toasts.length;
+  nextProcess = async (spec) => {
+    if (spec.program === "open") return { ok: false, code: 1, stdout: "", stderr: "launch boom" };
+    return { ok: true, code: 0, stdout: DETECTED_EDITORS_OUTPUT, stderr: "" };
+  };
+  await fire(vscodeRow.props.onPress, {});
+  await wait();
+  await wait();
+  nextProcess = async () => ({ ok: true, code: 0, stdout: DETECTED_EDITORS_OUTPUT, stderr: "" });
+  check(
+    "editor picker launch failure shows an error toast",
+    calls.toasts.length === toastCount + 1 &&
+      calls.toasts[calls.toasts.length - 1][0] === "error" &&
+      calls.toasts[calls.toasts.length - 1][1] === "Open in editor failed" &&
+      String(calls.toasts[calls.toasts.length - 1][2]).includes("launch boom"),
+    calls.toasts.slice(-1),
+  );
+}
 for (const pick of ["copy-path", "copy-name", "copy-id", "reveal", "new-session", "pin"]) { nextPick = pick; await fire(projectHandler, { x: 120, y: 160 }); }
 check("project new session expands the project", (state["expanded-projects"] || []).includes("local::p1"), state["expanded-projects"]);
 state["expanded-projects"] = ["local::p1"];
@@ -821,7 +1196,7 @@ check("pinned project order wins over sort", projectNames(tree).join(",") === "b
 nextPick = null;
 await fire(projectFrame(tree, "local::p1").props.onContextMenu, { x: 120, y: 160 });
 const pinnedMenu = menuSpec.items.map((i) => [i.title || i.kind, i.enabled]);
-check("pinned project menu move entries", JSON.stringify(pinnedMenu.slice(3, 6)) === JSON.stringify([["Unpin project", null], ["Move up", true], ["Move down", false]]), pinnedMenu);
+check("pinned project menu move entries", JSON.stringify(pinnedMenu.slice(4, 7)) === JSON.stringify([["Unpin project", null], ["Move up", true], ["Move down", false]]), pinnedMenu);
 nextPick = "pin-up"; await fire(projectFrame(tree, "local::p1").props.onContextMenu, { x: 120, y: 160 });
 check("move pinned project up", JSON.stringify(state["pinned-projects"]) === JSON.stringify(["local::p1", "local::p2"]) && projectNames(render(tree)).join(",") === "alpha,beta", state["pinned-projects"]);
 state["pinned-projects"] = [];
@@ -1738,6 +2113,136 @@ check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::
     !legacyThrew && legacyCommands.length === 2 && toggledLegacy === 1,
     { legacyThrew, count: legacyCommands.length, toggledLegacy },
   );
+}
+
+// --- Multi-server projects render under collapsible server sections ---------------------------
+{
+  const resetListState = () => {
+    state["sort-mode"] = "running";
+    state["group-by"] = "none";
+    state["project-limit"] = "all";
+    state["project-list-show-all"] = false;
+    state["pinned-project-section"] = false;
+    state["expanded-projects"] = [];
+    state["pinned-projects"] = [];
+    state["pinned-sessions"] = [];
+    state["muted-sessions"] = [];
+    state["hidden-sessions"] = {};
+    state["archived-sessions"] = [];
+    state["collapsed-sections"] = [];
+    state["show-managed-sessions"] = false;
+    state["show-all-projects"] = [];
+    state["row-actions"] = ["pin"];
+    state["session-limit"] = "3";
+    state["show-time"] = true;
+  };
+  resetListState();
+  const localInfo = { key: "local", name: "This Computer", state: "ready", isLocal: true, current: true };
+  const remoteInfo = { key: "remote", name: "Server B", label: "SSH", state: "ready", isLocal: false, current: false };
+  serverInfos = [localInfo, remoteInfo];
+  sessions.push({ id: "rs1", serverId: "remote", projectId: "rp1", directory: "/w/remote-app", title: "Remote task", status: "idle", updated: 800, messagesVersion: 0 });
+  let t = render();
+  const serverHeadingKeys = (tree) =>
+    walk(tree)
+      .filter((n) => typeof n.props?.key === "string" && n.props.key.startsWith("server-section:"))
+      .map((n) => n.props.key);
+  const localHeading = walk(t).find((n) => n.props?.key === "server-section:local");
+  const remoteHeading = walk(t).find((n) => n.props?.key === "server-section:remote");
+  check(
+    "multi-server projects render under named server headings in host order",
+    JSON.stringify(serverHeadingKeys(t)) === JSON.stringify(["server-section:local", "server-section:remote"]) &&
+      localHeading?.props?.label === "This Computer, 2 projects, expanded" &&
+      remoteHeading?.props?.label === "Server B SSH, 1 project, expanded" &&
+      walk(remoteHeading).some((n) => n.kind === "text" && n.props?.key === "badge" && n.content === "SSH") &&
+      projectNames(t).join(",") === "alpha,beta,remote-app",
+    { keys: serverHeadingKeys(t), local: localHeading?.props?.label, remote: remoteHeading?.props?.label, projects: projectNames(t) },
+  );
+
+  serverInfos = [localInfo];
+  t = render();
+  const unknownHeading = walk(t).find((n) => n.props?.key === "server-section:remote");
+  check(
+    "server heading falls back to the server key when the host list omits it",
+    unknownHeading?.props?.label === "remote, 1 project, expanded" &&
+      JSON.stringify(serverHeadingKeys(t)) === JSON.stringify(["server-section:local", "server-section:remote"]),
+    { label: unknownHeading?.props?.label, keys: serverHeadingKeys(t) },
+  );
+
+  serverInfos = [localInfo, remoteInfo];
+  state["collapsed-sections"] = [];
+  t = render();
+  walk(t).find((n) => n.props?.key === "server-section:remote").props.onPress();
+  t = render();
+  const collapsedRemoteHeading = walk(t).find((n) => n.props?.key === "server-section:remote");
+  check(
+    "collapsing a server heading hides only that server's projects and persists the fold state",
+    JSON.stringify(state["collapsed-sections"]) === JSON.stringify(["server:remote"]) &&
+      collapsedRemoteHeading?.props?.label === "Server B SSH, 1 project, collapsed" &&
+      projectNames(t).join(",") === "alpha,beta" &&
+      walk(t).some((n) => n.props?.key === "server-section:local" && n.props?.label === "This Computer, 2 projects, expanded"),
+    { collapsed: state["collapsed-sections"], label: collapsedRemoteHeading?.props?.label, projects: projectNames(t) },
+  );
+  collapsedRemoteHeading.props.onPress();
+  t = render();
+  check(
+    "expanding the server heading restores its projects",
+    (state["collapsed-sections"] || []).length === 0 && projectNames(t).join(",") === "alpha,beta,remote-app",
+    { collapsed: state["collapsed-sections"], projects: projectNames(t) },
+  );
+
+  state["pinned-projects"] = ["local::p1"];
+  state["pinned-project-section"] = true;
+  state["group-by"] = "status";
+  t = render();
+  check(
+    "pinned and status subsections are scoped per server with unique keys",
+    !!walk(t).find((n) => n.props?.key === "project-section:local:pinned") &&
+      !!walk(t).find((n) => n.props?.key === "project-section:local:projects") &&
+      walk(t).some((n) => n.props?.key === "bucket:local:idle") &&
+      walk(t).some((n) => n.props?.key === "bucket:remote:idle") &&
+      !walk(t).some((n) => n.props?.key === "bucket:idle") &&
+      !walk(t).some((n) => n.props?.key === "project-section:pinned"),
+    { keys: walk(t).map((n) => n.props?.key).filter((k) => typeof k === "string" && (k.startsWith("project-section:") || k.startsWith("bucket:"))) },
+  );
+  walk(t).find((n) => n.props?.key === "project-section:local:pinned").props.onPress();
+  t = render();
+  check(
+    "collapsing a scoped pinned heading keeps other servers untouched",
+    (state["collapsed-sections"] || []).includes("projects:local:pinned") &&
+      projectNames(t).join(",") === "beta,remote-app",
+    { collapsed: state["collapsed-sections"], projects: projectNames(t) },
+  );
+
+  resetListState();
+  state["project-limit"] = "1";
+  t = render();
+  check(
+    "project limit slices before server sections so no empty server heading appears",
+    serverHeadingKeys(t).length === 0 &&
+      projectNames(t).join(",") === "alpha" &&
+      !!walk(t).find((n) => n.props?.key === "projects-more"),
+    { keys: serverHeadingKeys(t), projects: projectNames(t) },
+  );
+
+  const remoteIndex = sessions.findIndex((s) => s.id === "rs1");
+  if (remoteIndex >= 0) sessions.splice(remoteIndex, 1);
+  serverInfos = [localInfo];
+  resetListState();
+  state["pinned-projects"] = ["local::p1"];
+  state["pinned-project-section"] = true;
+  state["group-by"] = "status";
+  t = render();
+  check(
+    "single-server renders keep legacy flat headings without server sections",
+    serverHeadingKeys(t).length === 0 &&
+      !!walk(t).find((n) => n.props?.key === "project-section:pinned") &&
+      !!walk(t).find((n) => n.props?.key === "project-section:projects") &&
+      walk(t).some((n) => n.props?.key === "bucket:idle") &&
+      !walk(t).some((n) => n.props?.key === "bucket:local:idle"),
+    { keys: serverHeadingKeys(t), projects: projectNames(t) },
+  );
+  resetListState();
+  render();
 }
 
 test("plugin behavior parity", () => {

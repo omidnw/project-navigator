@@ -73,6 +73,7 @@ export function projectMenuItems(group: ProjectGroup, state: ProjectMenuState): 
   const items: MenuEntry[] = [
     { id: "new-session", title: "New session", enabled: hasDir },
     { id: "search", title: state.searching ? "Close session search" : "Search sessions", enabled: hasDir },
+    { id: "open-in-editor", title: "Open in editor", icon: "code", enabled: hasDir },
     { kind: "separator" },
     { id: "pin", title: state.pinned ? "Unpin project" : "Pin project" },
   ];

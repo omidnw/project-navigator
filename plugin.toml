@@ -2,7 +2,7 @@ id = "project-sidebar"
 name = "Project sidebar"
 version = "1.2.0"
 contract = "1.22"
-description = "Project-first sidebar list for OpenCode Desktop and Web with project icons, expandable sessions, new-session draft rows, archived-session search and restore, older-session search, automatic project merging, managed-session filtering, sorting, pinning, and context menus. Update controls: Project sidebar settings -> About (or Settings -> Project sidebar -> Updates)."
+description = "Project-first sidebar list for OpenCode Desktop and Web with project icons, expandable sessions, new-session draft rows, archived-session search and restore, older-session search, automatic project merging, managed-session filtering, sorting, pinning, context menus, and an open-in-editor picker with real app icons. Update controls: Project sidebar settings -> About (or Settings -> Project sidebar -> Updates)."
 entry = "src/index.ts"
 capabilities = ["server-write", "workspace-write", "network", "process", "windows"]
 

@@ -2,10 +2,28 @@
 
 All notable changes to **Project sidebar** are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Multi-server project sections:** when projects come from more than one connected server, the
+  Projects list renders a collapsible **Server → Projects → Sessions** hierarchy. Server headings
+  use the host `Servers` service display name and optional badge with safe fallbacks, show their
+  project count, persist fold state in `collapsed-sections` (`server:<key>`), and keep nested
+  Pinned/Projects subsections and **Group by → Status** buckets scoped to each server. Single-server
+  lists stay unchanged.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
 
+- **Open in editor:** the project context menu's **Open in editor** action opens an icon picker
+  popover for installed editors detected for macOS, Windows, or Linux (VS Code, Cursor, Windsurf,
+  Antigravity, Kiro, Trae, Zed, VSCodium, Sublime Text, TextMate, Nova, BBEdit, Xcode, Android
+  Studio, JetBrains IDEs, Emacs, and MacVim). The picker shows real installed app icons (extracted
+  from macOS app bundles and Windows executables, or host `OpenInApps` image handles) with bundled
+  monochrome SVG fallbacks on Linux or failed extraction. Choosing one opens the project folder
+  through a detached process, falling back to the host's `Workspace.OpenIn`.
 - **Archive and restore:** session context menus offer **Archive** (`PATCH /api/session/{id}` with
   `{ archived: true }`), which hides the row from normal project rows while keeping it searchable.
   Archived search results keep their **Archived** marker, add a hover restore button, and offer
@@ -60,5 +78,6 @@ All notable changes to **Project sidebar** are documented in this file.
   sorting, limits, context menus, compact settings modal/page, scroll modes, OpenCode action rows,
   and GitHub update checks.
 
+[Unreleased]: https://github.com/omidnw/project-navigator/commits/main
 [1.2.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.1.0]: https://github.com/omidnw/project-navigator/commits/main

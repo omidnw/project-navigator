@@ -19,6 +19,7 @@ import {
 } from "./constants";
 import { initialOf, normalizeDirectory, plainObject, sessionKeyOf, stringList, timeAgo } from "./format";
 import { applyProject, projectInfos } from "./projects";
+import { groupProjectsByServer, serverDisplay } from "./servers";
 import { groupHasKey, groupSessions, groupStoredKey, hiddenCount, isHiddenSpec, isManagedSession, projectBucket, sortProjects, statusOf, updatedOf, visibleSessions } from "./sessions";
 import type { HiddenMap, ProjectGroup } from "./sessions";
 import type { Actions } from "./actions";
@@ -135,6 +136,57 @@ const projectSectionHeading = (
   collapsed: boolean,
   onPress: () => void,
 ): UiNode => sectionHeading(view, "project-section:" + key, title, count, collapsed, 8, onPress);
+
+const serverSectionHeading = (
+  view: View,
+  serverKey: string,
+  title: string,
+  badge: string,
+  count: number,
+  collapsed: boolean,
+  onPress: () => void,
+): UiNode =>
+  ui.row(
+    {
+      key: "server-section:" + serverKey,
+      role: "button",
+      label:
+        title +
+        (badge ? " " + badge : "") +
+        ", " +
+        count +
+        " project" +
+        (count === 1 ? "" : "s") +
+        (collapsed ? ", collapsed" : ", expanded"),
+      help: (collapsed ? "Show " : "Hide ") + title + " projects",
+      w: "full",
+      h: 24,
+      pl: 8,
+      pr: 8,
+      gap: 4,
+      align: "center",
+      radius: 6,
+      hover: "surface-hover",
+      press: "surface-press",
+      hoverTransition: "instant",
+      onPress: view.Handler(() => onPress()),
+    },
+    present([
+      ui.text(title, {
+        key: "label",
+        size: 12,
+        weight: "medium",
+        color: "text-muted",
+        tracking: 0.2,
+        grow: 1,
+        minW: 0,
+        noWrap: true,
+        truncate: true,
+      }),
+      badge ? ui.text(badge, { key: "badge", size: 10, color: "text-faint", noWrap: true }) : null,
+      ui.text(String(count), { key: "count", size: 11, color: "text-faint", tabular: true }),
+    ]),
+  );
 
 const projectTile = (group: ProjectGroup, images: Services["images"]): UiNode => {
   const letter = (key: string): UiNode =>
@@ -1016,13 +1068,14 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     const pushProject = (group: ProjectGroup): void => {
       projectNodes.push(projectEntry(group));
     };
-    const renderProjects = (entries: ProjectGroup[]): void => {
+    const renderProjects = (entries: ProjectGroup[], scope: string | null): void => {
       if (groupBy === "status") {
         for (const bucket of GROUP_BUCKET_ORDER) {
           const bucketProjects = entries.filter((group) => projectBucket(group) === bucket);
           if (bucketProjects.length === 0) continue;
+          const bucketKey = scope ? "bucket:" + scope + ":" + bucket : "bucket:" + bucket;
           projectNodes.push(
-            ui.row({ key: "bucket:" + bucket, w: "full", h: 24, pl: 8, pr: 8, gap: 4, align: "center" }, [
+            ui.row({ key: bucketKey, w: "full", h: 24, pl: 8, pr: 8, gap: 4, align: "center" }, [
               ui.text(GROUP_BUCKET_LABEL[bucket], {
                 key: "label",
                 size: 12,
@@ -1040,31 +1093,59 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
         for (const group of entries) pushProject(group);
       }
     };
-    const visiblePinnedProjects = pinnedProjectSection
-      ? projects.filter((group) => groupHasKey(group, pinnedKeys))
-      : [];
-    const visibleOtherProjects = pinnedProjectSection
-      ? projects.filter((group) => !groupHasKey(group, pinnedKeys))
-      : projects;
-    if (pinnedProjectSection && visiblePinnedProjects.length > 0) {
-      const pinnedCollapsed = collapsedSections.includes("projects:pinned");
-      const otherCollapsed = collapsedSections.includes("projects:other");
-      projectNodes.push(
-        projectSectionHeading(view, "pinned", "Pinned", visiblePinnedProjects.length, pinnedCollapsed, () =>
-          actions.toggleSectionCollapsed("projects:pinned"),
-        ),
-      );
-      if (!pinnedCollapsed) for (const group of visiblePinnedProjects) pushProject(group);
-      if (visibleOtherProjects.length > 0) {
+    const renderScopedProjects = (entries: ProjectGroup[], scope: string | null): void => {
+      const headingPrefix = scope ? scope + ":" : "";
+      const collapsedPrefix = scope ? "projects:" + scope + ":" : "projects:";
+      const pinnedSectionKey = collapsedPrefix + "pinned";
+      const otherSectionKey = collapsedPrefix + "other";
+      const visiblePinnedProjects = pinnedProjectSection
+        ? entries.filter((group) => groupHasKey(group, pinnedKeys))
+        : [];
+      const visibleOtherProjects = pinnedProjectSection
+        ? entries.filter((group) => !groupHasKey(group, pinnedKeys))
+        : entries;
+      if (pinnedProjectSection && visiblePinnedProjects.length > 0) {
+        const pinnedCollapsed = collapsedSections.includes(pinnedSectionKey);
+        const otherCollapsed = collapsedSections.includes(otherSectionKey);
         projectNodes.push(
-          projectSectionHeading(view, "projects", "Projects", visibleOtherProjects.length, otherCollapsed, () =>
-            actions.toggleSectionCollapsed("projects:other"),
+          projectSectionHeading(view, headingPrefix + "pinned", "Pinned", visiblePinnedProjects.length, pinnedCollapsed, () =>
+            actions.toggleSectionCollapsed(pinnedSectionKey),
           ),
         );
-        if (!otherCollapsed) renderProjects(visibleOtherProjects);
+        if (!pinnedCollapsed) for (const group of visiblePinnedProjects) pushProject(group);
+        if (visibleOtherProjects.length > 0) {
+          projectNodes.push(
+            projectSectionHeading(view, headingPrefix + "projects", "Projects", visibleOtherProjects.length, otherCollapsed, () =>
+              actions.toggleSectionCollapsed(otherSectionKey),
+            ),
+          );
+          if (!otherCollapsed) renderProjects(visibleOtherProjects, scope);
+        }
+      } else {
+        renderProjects(entries, scope);
+      }
+    };
+    const serverSections = groupProjectsByServer(projects, services.servers);
+    if (serverSections.length > 1) {
+      for (const section of serverSections) {
+        const display = serverDisplay(services.servers, section.server);
+        const sectionKey = "server:" + section.server;
+        const sectionCollapsed = collapsedSections.includes(sectionKey);
+        projectNodes.push(
+          serverSectionHeading(
+            view,
+            section.server,
+            display.name,
+            display.label,
+            section.projects.length,
+            sectionCollapsed,
+            () => actions.toggleSectionCollapsed(sectionKey),
+          ),
+        );
+        if (!sectionCollapsed) renderScopedProjects(section.projects, section.server);
       }
     } else {
-      renderProjects(projects);
+      renderScopedProjects(projects, null);
     }
 
     if (hiddenProjectAmount > 0) {

@@ -3,6 +3,9 @@
 /** Default sessions shown under an open project before "Show N more". */
 export const SESSION_LIMIT = 3;
 
+/** Popover id for the project Open in editor picker. */
+export const EDITOR_POPOVER_ID = "project-sidebar-editors";
+
 export type Placement = "header" | "footer";
 
 export function placementOrDefault(raw: string | undefined): Placement {

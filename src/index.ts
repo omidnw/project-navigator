@@ -7,6 +7,7 @@ import plugin from "@opencode/plugin";
 import { createActions } from "./actions";
 import { placementOrDefault } from "./constants";
 import { registerContributions } from "./contributions";
+import { registerEditorPopover } from "./editor-popover";
 import { registerSettings } from "./settings";
 import { createServices, createStores } from "./state";
 import { renderSidebar } from "./view";
@@ -29,6 +30,13 @@ export default plugin.defineWindow((ctx) => {
   services.sessions.Changed.Connect(() => changed.Fire());
   services.sessions.RoutedChanged.Connect(() => changed.Fire());
   services.tabs.Changed.Connect(() => changed.Fire());
+  if (services.servers && typeof services.servers.Changed?.Connect === "function") {
+    try {
+      services.servers.Changed.Connect(() => changed.Fire());
+    } catch {
+      // Server list events are optional on older hosts.
+    }
+  }
   if (typeof services.app.RouteChanged?.Connect === "function") {
     services.app.RouteChanged.Connect(() => changed.Fire());
   }
@@ -41,7 +49,7 @@ export default plugin.defineWindow((ctx) => {
   };
   task.delay(60, minuteTick);
 
-  const actions = createActions({ services, stores, changed, revealLabel, searchEditor });
+  const actions = createActions({ services, stores, changed, revealLabel, platform, searchEditor });
   if (searchEditor) {
     searchEditor.Changed.Connect(() => {
       actions.searchQueryChanged();
@@ -52,6 +60,12 @@ export default plugin.defineWindow((ctx) => {
     });
   }
   registerContributions(ctx, String(plugin.contract || ""), actions);
+  registerEditorPopover(ctx, services, {
+    editors: () => actions.editorsForPicker(),
+    onPick: (editorId, directory) => {
+      void actions.chooseEditor(editorId, directory);
+    },
+  });
   registerSettings(ctx, stores);
 
   let projectsSlot: Contribution | null = null;

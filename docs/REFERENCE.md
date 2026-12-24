@@ -17,7 +17,13 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   path on a server are merged automatically into one project row (sessions and project IDs
   combined, smallest key kept as the stable representative; all constituent keys remain aliases
   for existing pin/expand/Show-more state and pin sorting). The project name is the shortest
-  directory's folder name.
+  directory's folder name. When the visible projects span more than one server, they render under
+  collapsible server headings (**Server → Projects → Sessions**) titled by `Servers.List()`
+  display name with its optional badge (such as `SSH`) and project count; fold state is stored as
+  `server:<key>` in `collapsed-sections`. Section order follows `Servers.List()`, then unknown
+  servers sorted by key; names fall back to **Local** for `local`, the raw server key, or
+  **Server** when empty. With zero or one visible server the flat layout and legacy heading/bucket
+  keys are preserved, and server-list changes from `Servers.Changed` redraw the list.
 - Draws each project as a native-style row: an 18-pt icon tile, the project name, status dots,
   and a hover-only action overlay (New session, Pin, plus a drag grip for pinned projects) with
   4-pt spacing between the icons, revealed when the row is hovered or focused. While the row is
@@ -72,6 +78,34 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the project title, guide rail, selected state, and a close button. Clicking the row focuses the
   tab (`Tabs.Focus`); closing calls `Tabs.Close` and creates no session, so the row disappears
   without leaving an orphan session behind.
+- **Open in editor:** the project context menu has an **Open in editor** item (after **Search
+  sessions**, with the built-in `code` icon) that opens the `project-sidebar-editors` picker
+  popover at the right-click point as a raised 256-pt menu card (`surface-1` fill, `border-weak`
+  border, 10-pt radius, `floating` shadow) because the host positions popover content but does not
+  draw a surface around it; a missing project folder disables the item. Editors are
+  detected for `App.Platform`: **macos** probes `/Applications` and `~/Applications` app bundles
+  plus PATH commands, **windows** probes PowerShell `Get-Command` applications and
+  `%LOCALAPPDATA%`/`%ProgramFiles%` executable paths (including `JetBrains\\*` wildcards), and
+  **linux** probes PATH commands and common `/usr/share`, `/opt`, and `/snap` executable
+  locations. Detection also merges matching `Workspace.OpenInApps()` entries by bundle id or
+  localized name, runs at window setup, caches for 60 seconds, and preserves catalog order. The
+  catalog covers Visual Studio Code (and Insiders), Cursor, Windsurf, Antigravity, Kiro, Trae,
+  Zed, VSCodium, Sublime Text, TextMate, Nova, BBEdit, Xcode, Android Studio, IntelliJ IDEA,
+  PyCharm, WebStorm, PhpStorm, GoLand, CLion, Rider, RubyMine, DataGrip, GNU Emacs, and MacVim.
+  Native `MenuEntry.icon` only accepts host/plugin icon names (monochrome SVGs), so the picker
+  popover shows **real app icons**: host `OpenInApps` `ImageId`s when provided, otherwise PNG
+  bytes extracted from the macOS app bundle's `CFBundleIconFile`/ICNS via `sips -s format png -Z
+  64` or from the Windows executable via PowerShell `System.Drawing.Icon.ExtractAssociatedIcon`.
+  Extracted PNGs are decoded from base64 and handed to `Images.FromEncoded`/`ui.image`; Linux and
+  failed extractions fall back to the bundled `icons/editor-<name>.svg` monochrome icons. Choosing
+  an editor closes the popover and opens the project's `directory` via a detached `Process.Spawn`
+  (or `RunAsync` when `Spawn` is unavailable), preferring macOS `open -a` for app bundles and
+  direct executables/PATH commands elsewhere; Windows `.cmd`/`.bat` launchers run through
+  `cmd.exe`, and `Workspace.OpenIn(appId, directory)` is the fallback when a host-only editor has
+  no process launch. With no detected editors the picker shows **No editors detected**; launch
+  failures, empty folders, and picker-less hosts report an **Open in editor failed** / **Open in
+  editor** error toast. On Web (no `Process` service) the probe does not run and no editors are
+  detected.
 - **Project search:** the hover overlay on every project row includes a magnifying-glass button
   (and the project context menu has **Search sessions**). It expands the project and shows an
   inline clearable `ui.field` under the row with a close button; Escape also closes it. Results
@@ -93,7 +127,10 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     activity first) or **Name (A-Z)**. The submenu shows the active choice with a check.
   - **Group by ▸** (`group-by`): **Don't group** (default) or **Status** — projects are placed
     under **Needs you** (sessions needing input or failed), **Working** (busy) and **Idle** section
-    headings with per-section counts, keeping the chosen sort inside each section.
+    headings with per-section counts, keeping the chosen sort inside each section. In a multi-server
+    list these buckets are scoped inside each server section with keys `bucket:<server>:<bucket>`,
+    and scoped Pinned/Projects subsections use `project-section:<server>:pinned|projects` with
+    collapse keys `projects:<server>:pinned` / `projects:<server>:other`.
   - **Show ▸** (`show-time`): **Time** toggles the relative time labels on session rows.
   - **Actions ▸** (`row-actions`, `hide-action`): configures hover quick-action buttons pinned to
     the end of session rows:
@@ -346,13 +383,22 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (295 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (328 checks) now also covers Open in editor platform normalization, macOS
+  Unix probe and Windows PowerShell probe scripts, catalog-ordered host `OpenInApps` + probe
+  merging, base64 PNG decoding, macOS ICNS and Windows executable icon extraction scripts,
+  `prepareEditorIcons` host-icon preservation, editor picker popover registration/rendering with
+  real extracted icons and bundled fallbacks, picker selection/failure toasts, Windows `.cmd`
+  launching through `cmd.exe`, detached `Spawn` preference, host `Workspace.OpenIn` fallback,
+  empty-folder/error handling, disabled menu states, bundled `editor-*.svg` icon validation,
+  command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
   updates, Archive/Archive failure/Restore requests, hiding archived rows from project rows,
   server archive/unarchive events and archived-row restore actions, new-session
   draft rows under matching projects with focus and close-without-session behavior,
   `hostContractAtLeast` parsing, duplicate-path project merging and alias pin/expand
-  state, project search requests (directory/title query/cursor pagination), infinite-scroll
+  state, multi-server sections (named headings in host order, SSH badge, fallback names, collapse
+  persistence, scoped pinned/status keys, project-limit slicing, unchanged single-server layout),
+  project search requests (directory/title query/cursor pagination), infinite-scroll
   loading, archived markers, server-error handling, search close and Escape, collapsible
   Pinned/Projects and Pinned/Sessions headings, nested guide rail, managed-session filtering and
   the Show managed sessions setting, Web-safe optional services and updater install guard, the

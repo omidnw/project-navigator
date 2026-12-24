@@ -81,6 +81,11 @@ All screenshots use the headless fixture's fake demo project and session data.
   the project icon (or color letter tile), status indicators, and hover actions (New session, Pin,
   drag grip for pinned projects). Each project expands to its sessions; every project starts
   collapsed on a fresh install.
+- **Multi-server sections:** when visible projects come from more than one server, the list becomes
+  **Server → Projects → Sessions**: each server gets a collapsible heading named from OpenCode's
+  `Servers` service with its optional badge (such as `SSH`) and project count. Pinned/Projects
+  subsections and status buckets stay inside their server section, fold state persists in
+  `collapsed-sections`, and lists with only one server keep the flat layout unchanged.
 - **Sessions:** rows show status, title, relative time, and finished/unread markers; clicking opens
   or focuses the session tab. Lists show 3 sessions by default, with **Show N more** to expand and
   **Show less** to collapse back to the configured limit. Nested session rows sit over a subtle
@@ -92,6 +97,18 @@ All screenshots use the headless fixture's fake demo project and session data.
   host draft tab in its folder. While the draft is unstarted, it appears as a **Draft** row under
   the same project; clicking the row focuses the draft tab and its close button closes the tab, so
   closing an unstarted draft creates no session.
+- **Open in editor:** the project context menu's **Open in editor** action opens a raised
+  menu-card picker popover listing the editors installed on the current OS with their real app icons: Visual Studio Code
+  (and Insiders), Cursor, Windsurf, Antigravity, Kiro, Trae, Zed, VSCodium, Sublime Text, TextMate,
+  Nova, BBEdit, Xcode, Android Studio, the JetBrains IDEs (IntelliJ IDEA, PyCharm, WebStorm,
+  PhpStorm, GoLand, CLion, Rider, RubyMine, DataGrip), GNU Emacs, and MacVim. Detection combines
+  the host's `Workspace.OpenInApps` list with one cached per-platform probe of application folders
+  and PATH commands. Real icons come from `OpenInApps` ImageIds when provided, or are extracted
+  from macOS app `.icns` bundles (via `sips`) and Windows executable icons (via PowerShell
+  `System.Drawing`); Linux and failed extractions fall back to bundled monochrome SVG icons.
+  Choosing an editor opens the project folder through a detached process (or the host's
+  `Workspace.OpenIn` fallback). The item is disabled when the project has no folder, and reports
+  an error toast on hosts where launching or the picker is unavailable.
 - **Project search and archive recovery:** the magnifying-glass button on every project row (or
   **Search sessions** in its context menu) opens an inline, clearable search field under that
   project. Results combine the sessions already loaded by the app (with live status and the usual
@@ -146,9 +163,9 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | File | Purpose |
 | --- | --- |
 | `plugin.toml` | Manifest: id `project-sidebar`, version `1.2.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, twenty-six stores. |
-| `src/index.ts` | Entry: gets services/stores, connects session/tab/route signals and the minute tick, creates actions, registers native contributions and settings, attaches the slot at `sidebar.section` or `sidebar.footer` from the placement setting. |
+| `src/index.ts` | Entry: gets services/stores, connects session/tab/route/server-list signals and the minute tick, creates actions, registers native contributions and settings, attaches the slot at `sidebar.section` or `sidebar.footer` from the placement setting. |
 | `src/contributions.ts` | Host contract check, two palette commands with keybinds, and the four contract-1.22 `session.row` Pin/Unpin and Mute/Unmute menu contributions. |
-| `src/state.ts` | Typed service getters (`createServices`, including `Commands`, with `optionalService` for host services unavailable on Web), the twenty-six persisted stores (`createStores`, including `project-scroll`, `update-state`, `collapsed-sections`, and `show-managed-sessions`), and the ephemeral `search-project` memory store. |
+| `src/state.ts` | Typed service getters (`createServices`, including `Commands` and optional `Servers`, with `optionalService` for host services unavailable on Web), the twenty-six persisted stores (`createStores`, including `project-scroll`, `update-state`, `collapsed-sections`, and `show-managed-sessions`), and the ephemeral `search-project` memory store. |
 | `src/update.ts` | GitHub updater: checks `omidnw/project-navigator` `main` commit, downloads the matching codeload archive, validates and installs it into `~/.config/opencode/plugins/project-sidebar` (or `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`) with Unix and Windows scripts and backup/restore; reports desktop-only install when `Process` is unavailable. |
 | `src/settings.ts` | Compact tabbed `Project sidebar settings` modal (`AddDialog` with `ui.dialogHeader` + `ui.tabs`: Projects, Sessions, About; the About tab carries Updates + About cards, with a stacked-card fallback when `ui.tabs` is absent) and dedicated `Project sidebar` settings page (`AddSettingsPage`) with stacked Projects, Sessions, Updates, and About cards, sharing the controls: Sidebar position, OpenCode actions, Projects scroll, Projects shown, Project drag handles, Pinned projects section, Project status style, Sessions per project, Pinned sessions section, Session drag handles, Show managed sessions (native `ui.select` / `ui.switch` controls; Projects shown and Sessions per project use 3 / 6 / 9 / 12 / 15 presets, All, and a separate Custom button opening a prompt), plus Check for updates / Update from GitHub controls and the About card with author and contact links. |
 | `src/constants.ts` | Limits, tile colors, tile image style, OpenCode favicon/ids, sort modes, group buckets, status ranks/labels/dot fills (including finished `status-success`), project status styles, hide choices and action modes. |
@@ -156,15 +173,18 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/sessions.ts` | Session status ranking, hidden/reply rules, grouping into projects with automatic same-path project merging and alias-key helpers, project sorting. |
 | `src/progress.ts` | In-memory `running → finished` transition tracker: marks finished unread/unopened sessions, stores the finished-error flag, clears them when routed or opened. |
 | `src/projects.ts` | Project API types, OpenCode's `ProjectIcon::source` precedence, color hashing, `GET /api/project` reads. |
+| `src/servers.ts` | Server presentation helpers: host `Servers.List()` display name and optional badge with safe fallbacks, and stable ordering of projects into server sections. |
 | `src/menus.ts` | Pure menu builders for the List options menu, and session, project and header right-click menus. |
-| `src/actions.ts` | Imperative actions: menu opening, new-session draft tab expansion/focus/close, session progress sync/open-read clearing, Rename/Export/Archive/Delete requests, Copy/Reveal, pin/mute/hide/show-all (projects and sessions), project session search with server pagination, and store toggles. |
-| `src/view.ts` | UI composition of the Projects header, project and session rows with nested guide rail, new-session draft rows under their project folder with close action, collapsible Pinned/Projects and Pinned/Sessions headers, inline project search field/results with archived markers, restore action and scroll loading, finished-unread indicators before project names, status colors, hover action overlays (New session, Search, Pin, restore, drag grips), project/session Show N more and session Show less buttons, limits and list sections. |
-| `icons/pin.svg`, `icons/sessions-stack.svg` | Plugin icons: the pushpin (`pin` is not built in) and the Home/sessions-stack glyph matching OpenCode's sidebar action. |
+| `src/actions.ts` | Imperative actions: menu opening, new-session draft tab expansion/focus/close, session progress sync/open-read clearing, Rename/Export/Archive/Delete requests, Copy/Reveal, pin/mute/hide/show-all (projects and sessions), project session search with server pagination, cached editor detection and project Open in editor launching, and store toggles. |
+| `src/editors.ts` | Editor catalog (VS Code, Cursor, Windsurf, Antigravity, Kiro, Trae, Zed, VSCodium, Sublime Text, TextMate, Nova, BBEdit, Xcode, Android Studio, JetBrains IDEs, Emacs, MacVim), per-platform probe script builders (macOS/Linux shell, Windows PowerShell), host `OpenInApps` matching, catalog-ordered detection, real app icon extraction (macOS ICNS via `sips`, Windows executable via PowerShell `System.Drawing`, base64 PNG decoding, host `ImageId` preservation), and folder launching via detached `Process.Spawn`/`RunAsync` with `Workspace.OpenIn` fallback. |
+| `src/editor-popover.ts` | Custom `AddPopover` picker (`project-sidebar-editors`) rendering detected editors with real app icons through `ui.image`/`Images.FromEncoded`/host `ImageId`, bundled SVG fallback icons, keyboard-focusable button rows, and an empty state. |
+| `src/view.ts` | UI composition of the Projects header, collapsible server sections (Server → Projects → Sessions), project and session rows with nested guide rail, new-session draft rows under their project folder with close action, collapsible Pinned/Projects and Pinned/Sessions headers, inline project search field/results with archived markers, restore action and scroll loading, finished-unread indicators before project names, status colors, hover action overlays (New session, Search, Pin, restore, drag grips), project/session Show N more and session Show less buttons, limits and list sections. |
+| `icons/pin.svg`, `icons/sessions-stack.svg`, `icons/editor-*.svg` | Plugin icons: the pushpin (`pin` is not built in), the Home/sessions-stack glyph matching OpenCode's sidebar action, and the bundled monochrome fallback icons for the Open in editor picker. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (295 checks) covering menus, Archive/Archive failure/Restore requests, hiding archived sessions from project rows, server archive/unarchive events, new-session draft rows (focus, close without creating a session, project scoping), settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, duplicate-path project merging and alias state, managed-session filtering and settings toggle, project session search/pagination/infinite scroll, collapsible headers and guide rail, Web-safe optional services and updater guard, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, one-shot Show-more scroll, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (328 checks) covering menus, Open in editor detection/real icon extraction/picker popover/launching and fallback icons, Archive/Archive failure/Restore requests, hiding archived sessions from project rows, server archive/unarchive events, new-session draft rows (focus, close without creating a session, project scoping), settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, duplicate-path project merging and alias state, managed-session filtering and settings toggle, project session search/pagination/infinite scroll, collapsible headers and guide rail, Web-safe optional services and updater guard, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, one-shot Show-more scroll, multi-server sections with named headings/fallbacks/collapse/scoped keys, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `docs/REFERENCE.md` | Detailed behavior, settings, gestures, and the full verification history moved out of the README. |
-| `CHANGELOG.md` | Release history and highlights, including the 1.2.0 archive/draft additions and the 1.1.0 search, merge, managed-session, and Web/remote changes. |
+| `CHANGELOG.md` | Release history and highlights, including the Unreleased multi-server sections and the 1.2.0 archive/draft and 1.1.0 search, merge, managed-session, and Web/remote changes. |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
 | `.gitignore` | Excludes `node_modules/`, `.DS_Store`, and the local update-check baseline. |
 
@@ -284,6 +304,12 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   one-shot reveal scroll); **Full height (no scroll)** has no scroll container and shows an
   informational note. Use **Projects shown** / **Sessions per project** in Settings to keep the
   list compact; Footer placement is limited by the host's 240 pt footer slot.
+- **Multiple servers:** server headings and badges come from the host `Servers` service
+  (`Servers.List()`); when that service is unavailable or omits a server, the heading falls back to
+  **Local** for `local`, otherwise the raw server key (or **Server** when empty). Section order
+  follows the host server list, then unknown servers sorted by key. Server sections appear only
+  when the visible projects span more than one server, and a server's fold state is stored as
+  `server:<key>` in `collapsed-sections`.
 - Finished/unread tracking is in-memory for the plugin's lifetime: it observes working (`busy`) →
   finished (`idle`/`error`) transitions and clears a session's marker when it becomes the routed
   session or is opened from the plugin; the plugin API does not expose host read/unread marks, so
@@ -307,7 +333,15 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   expect matching host rows to remain wherever OpenCode itself renders them.
 - Rename, Archive/Restore and Delete mutate the session through the server API (`server-write`);
   Export opens the host Save-As dialog (`workspace-write`). On hosts without the optional desktop
-  services, Copy, Reveal and Export report an error toast instead of throwing. New-session draft
+  services, Copy, Reveal, Export and Open in editor report an error toast instead of throwing.
+  Open in editor detects only the cataloged GUI editors: it prefers installed application bundles
+  or executables and falls back to PATH commands, caching the probe result for 60 seconds. Native
+  menu entries only accept host/plugin icon names, so the real app icons are shown in a custom
+  picker popover opened by the **Open in editor** menu item: macOS icons come from the app bundle's
+  `.icns` converted with `sips`, Windows icons from `System.Drawing.Icon.ExtractAssociatedIcon`,
+  and host `OpenInApps` ImageIds are used when present; Linux and extraction failures show the
+  bundled monochrome `icons/editor-*.svg` fallback. On Web the picker shows **No editors detected**.
+  New-session draft
   rows read open draft tabs from the window's `Tabs.List()` and match them to a project by server
   and normalized folder path; closing a draft calls `Tabs.Close` and creates no session.
 - GitHub updates use `network` to read the public repository/archive and `process` to extract and
@@ -321,14 +355,18 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 ## Verification
 
 - `bun run typecheck` passes.
-- `bun test` passes **295/295** checks, including contract 1.21 compatibility, security guards,
+- `bun test` passes **328/328** checks, including Open in editor platform probes, host
+  `OpenInApps` matching, real app icon extraction and picker popover rendering, launch fallbacks,
+  bundled fallback icons, contract 1.21 compatibility, security guards,
   scroll-mode defaults and DPI-scaled window bounds, one-shot Show-more reveal scroll, mocked
   GitHub check/update/error flows, duplicate-path project merging and alias-key state, managed
   session filtering and the Sessions settings toggle, collapsible section headers and nested guide
   rail, Web-safe optional services/updater guard, project session search (server query,
   archived rows, pagination, infinite scroll, errors, close/Escape), Archive/Archive failure/
   Restore requests, hiding archived sessions from project rows plus server archive/unarchive
-  events, and new-session draft rows (project scoping, focus, close without creating a session).
+  events, multi-server sections (named headings, SSH badge, fallbacks, collapse persistence,
+  scoped pinned/status keys, project-limit slicing, unchanged single-server layout), and
+  new-session draft rows (project scoping, focus, close without creating a session).
 - Headless checks on OpenCode 2.6.4 stable and Dev cover commands and native menus, compact
   settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, the
   window-bound Projects section with global scrolling, **Show all** without selection jumps, and
