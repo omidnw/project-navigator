@@ -2,6 +2,15 @@
 
 All notable changes to **Project sidebar** are documented in this file.
 
+## [1.5.0] - 2026-12-25
+
+### Fixed
+
+- **Responsive Sync settings row:** the **Sync status** row now keeps its status text in the
+  description column and renders only a compact **Sync now** / **Enable sync** / **Switch sync**
+  button as its control, so the title and status wrap naturally instead of squeezing into a
+  narrow column in the settings modal. Removed the duplicated server name from the status line.
+
 ## [1.4.0] - 2026-12-25
 
 ### Changed
@@ -94,6 +103,7 @@ All notable changes to **Project sidebar** are documented in this file.
   sorting, limits, context menus, compact settings modal/page, scroll modes, OpenCode action rows,
   and GitHub update checks.
 
+[1.5.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.4.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.3.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.2.0]: https://github.com/omidnw/project-navigator/commits/main

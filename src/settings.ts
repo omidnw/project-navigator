@@ -143,7 +143,7 @@ const TEXTS = {
   },
   syncStatus: {
     title: "Sync status",
-    description: "Synced with this computer's server unless a connected server offers sync.",
+    description: "Server and last sync result.",
   },
 };
 
@@ -357,78 +357,49 @@ function sessionSettingsRows(view: View, stores: Stores, prefix: string, tools: 
   ];
 }
 
-function syncTargetName(services: Services | undefined, key: string): string {
-  const normalized = String(key || "local").trim() || "local";
-  try {
-    const listed = services?.servers && typeof services.servers.List === "function" ? services.servers.List() : [];
-    if (Array.isArray(listed)) {
-      const info = listed.find((item) => item && item.key === normalized);
-      if (info) {
-        const name = String(info.name || "").trim();
-        if (name) return name;
-      }
-    }
-  } catch {
-    // Server list is optional on older hosts.
-  }
-  return normalized === "local" ? "This Computer" : normalized;
-}
-
 function syncSettingsRows(
   view: View,
   stores: Stores,
   prefix: string,
-  services: Services | undefined,
+  _services: Services | undefined,
   sync: SyncController | undefined,
 ): UiNode[] {
   const status = (sync && sync.status ? sync.status() : stores.syncStatus.Get()) || { phase: "off", message: "Off" };
   const enabled = stores.syncEnabled.Get() === true;
   const targetKey = String(stores.syncServer.Get() || "local").trim() || "local";
-  const targetName = syncTargetName(services, targetKey);
   const offerStore = (stores as any).syncOffer;
   const offer = (offerStore && typeof offerStore.Get === "function" ? offerStore.Get() : null) as
     | { serverKey?: string; serverName?: string; revision?: number }
     | null;
   const offerAvailable = !!offer && typeof offer.serverKey === "string" && (!enabled || offer.serverKey !== targetKey);
-  const color: SemanticToken = status.phase === "error" ? "status-danger" : "text-weak";
-  const statusText = enabled ? targetName + " · " + (status.message || "Off") : status.message || "Off";
-  const statusControls: UiNode[] = [
-    ui.text(statusText, {
-      key: prefix + "-sync-status-text",
-      size: 12,
-      color,
-      wrap: true,
-      grow: 1,
-    }),
-  ];
-  if (offerAvailable && offer) {
-    statusControls.push(
-      ui.button({
-        key: prefix + "-sync-offer",
-        text: enabled ? "Switch sync" : "Enable sync",
-        variant: "primary",
-        size: "small",
-        label: (enabled ? "Switch sync to " : "Enable sync from ") + String(offer.serverName || offer.serverKey || ""),
-        onPress: view.Handler(() => {
-          if (sync) sync.acceptOffer();
-        }),
-      }),
-    );
-  } else {
-    statusControls.push(
-      ui.button({
-        key: prefix + "-sync-now",
-        text: "Sync now",
-        variant: "outline",
-        size: "small",
-        label: "Sync now",
-        disabled: !sync || !enabled,
-        onPress: view.Handler(async () => {
-          if (sync) await sync.syncNow();
-        }),
-      }),
-    );
-  }
+  const statusMessage = status.message || (enabled ? "Waiting for first sync" : "Off");
+  const description =
+    offerAvailable && offer
+      ? "Server " + String(offer.serverName || offer.serverKey || "") + " has sync data (revision " + String(offer.revision || 0) + ")."
+      : statusMessage;
+  const action: UiNode =
+    offerAvailable && offer
+      ? ui.button({
+          key: prefix + "-sync-offer",
+          text: enabled ? "Switch sync" : "Enable sync",
+          variant: "primary",
+          size: "small",
+          label: (enabled ? "Switch sync to " : "Enable sync from ") + String(offer.serverName || offer.serverKey || ""),
+          onPress: view.Handler(() => {
+            if (sync) sync.acceptOffer();
+          }),
+        })
+      : ui.button({
+          key: prefix + "-sync-now",
+          text: "Sync now",
+          variant: "outline",
+          size: "small",
+          label: "Sync now",
+          disabled: !sync || !enabled,
+          onPress: view.Handler(async () => {
+            if (sync) await sync.syncNow();
+          }),
+        });
   return [
     ui.settingsRow(
       { id: prefix + "-sync-enabled", ...TEXTS.syncEnabled },
@@ -444,12 +415,9 @@ function syncSettingsRows(
       {
         id: prefix + "-sync-status",
         title: TEXTS.syncStatus.title,
-        description:
-          offerAvailable && offer
-            ? "Server " + String(offer.serverName || offer.serverKey || "") + " has Project sidebar sync (revision " + String(offer.revision || 0) + ")."
-            : TEXTS.syncStatus.description,
+        description,
       },
-      ui.row({ key: prefix + "-sync-status-row", gap: 6, align: "center" }, statusControls),
+      action,
     ),
   ];
 }

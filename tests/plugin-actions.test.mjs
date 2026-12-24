@@ -922,6 +922,19 @@ const syncNowList = walk(syncNowNode).find((n) => n.kind === "settingsList");
 const syncNowControls = syncNowList ? syncNowList.rows.map((row) => row.control).filter(Boolean) : [];
 const syncNowButton = nodesIn(syncNowControls).find((n) => n.kind === "button" && n.props?.key === "project-sidebar-dialog-sync-now");
 check("settings Sync now enables as soon as sync is on", !!syncNowButton && syncNowButton.props.disabled === false, syncNowButton && syncNowButton.props);
+state["sync-status"] = { phase: "ok", message: "Synced with Omids-MBP.lan · revision 21" };
+const statusNode = dialogSpec.render(view, {});
+const statusList = walk(statusNode).find((n) => n.kind === "settingsList");
+const statusRow = statusList ? statusList.rows[1] : null;
+check(
+  "settings Sync status is responsive with status in description and a compact button control",
+  !!statusRow &&
+    statusRow.props?.description === "Synced with Omids-MBP.lan · revision 21" &&
+    statusRow.control?.kind === "button" &&
+    statusRow.control?.props?.key === "project-sidebar-dialog-sync-now" &&
+    !nodesIn([statusRow.control]).some((n) => n.kind === "text" || n.kind === "row"),
+  { description: statusRow && statusRow.props?.description, control: statusRow && statusRow.control && statusRow.control.kind },
+);
 state["sync-enabled"] = false;
 state["sync-server"] = "";
 state["sync-offer"] = { serverKey: "remote", serverName: "Server B", revision: 2 };
@@ -934,7 +947,7 @@ check(
   "settings Sync tab offers sync from a server that has sync data",
   !!offerButton &&
     offerButton.props.text === "Enable sync" &&
-    /Server B has Project sidebar sync \(revision 2\)/.test(offerDescription),
+    /Server B has sync data \(revision 2\)\./.test(offerDescription),
   { button: offerButton && offerButton.props, description: offerDescription },
 );
 state["sync-offer"] = null;
@@ -968,7 +981,7 @@ check("settings dialog tabs switch to About with Updates and About cards", state
   const updatesNodes = nodesIn(updatesList.rows);
   const versionText = updatesNodes.find((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-version")?.content;
   const repoLink = updatesNodes.find((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "https://github.com/omidnw/project-navigator"));
-  check("updates card shows plugin version and repository link", versionText === "Version 1.4.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
+  check("updates card shows plugin version and repository link", versionText === "Version 1.5.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
   const checkButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check");
   const installButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install");
   check("updates card has check and install buttons", !!checkButton && !!installButton && checkButton.props.text === "Check for updates" && installButton.props.text === "Update from GitHub", { check: checkButton && checkButton.props, install: installButton && installButton.props });
@@ -1269,7 +1282,7 @@ state["sort-mode"] = "running";
 check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
 const pageNode = settingsPages[0].render(view, {});
 const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
-check("settings page renders Projects, Sessions, Sync, Updates and About lists", pageLists.length === 5 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Sync" && pageLists[3].props.title === "Updates" && pageLists[4].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists[2].rows.length === 2 && pageLists.slice(0, 3).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[4].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.4.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
+check("settings page renders Projects, Sessions, Sync, Updates and About lists", pageLists.length === 5 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Sync" && pageLists[3].props.title === "Updates" && pageLists[4].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists[2].rows.length === 2 && pageLists.slice(0, 3).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[4].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.5.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
 const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
 const pageControlNodes = nodesIn(pageControls);
 check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 6 && pageControlNodes.filter((c) => c.kind === "switch").length === 6 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
