@@ -2,6 +2,15 @@
 
 All notable changes to **Project sidebar** are documented in this file.
 
+## [1.4.0] - 2026-12-25
+
+### Changed
+
+- **Simpler sync setup:** turning on **Sync plugin state** now uses this computer's own OpenCode
+  server automatically, with no sync server picker. Connected servers that already hold Project
+  sidebar sync data are detected through the `getState` RPC and offered in the Sync tab (with a
+  confirmation prompt) so another Desktop can enable or switch sync with one click.
+
 ## [1.3.0] - 2026-12-25
 
 ### Added
@@ -85,6 +94,7 @@ All notable changes to **Project sidebar** are documented in this file.
   sorting, limits, context menus, compact settings modal/page, scroll modes, OpenCode action rows,
   and GitHub update checks.
 
+[1.4.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.3.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.2.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.1.0]: https://github.com/omidnw/project-navigator/commits/main

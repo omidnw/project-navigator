@@ -47,16 +47,29 @@ export default plugin.defineWindow((ctx) => {
     if (disposed) return;
     changed.Fire();
     void sync.syncNow();
+    void sync.discover();
     task.delay(60, minuteTick);
   };
   task.delay(60, minuteTick);
 
   const actions = createActions({ services, stores, changed, revealLabel, platform, searchEditor });
   const sync = createSync({ services, stores, changed });
+  if (services.servers && typeof services.servers.Changed?.Connect === "function") {
+    try {
+      services.servers.Changed.Connect(() => {
+        void sync.discover();
+      });
+    } catch {
+      // Server list events are optional on older hosts.
+    }
+  }
   if (typeof services.app.VisibilityChanged?.Connect === "function") {
     try {
       services.app.VisibilityChanged.Connect((visible) => {
-        if (visible) void sync.syncNow();
+        if (visible) {
+          void sync.syncNow();
+          void sync.discover();
+        }
       });
     } catch {
       // Optional host signal.

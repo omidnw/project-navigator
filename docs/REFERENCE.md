@@ -28,8 +28,14 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   RPC id `project-sidebar` with `getState` and `putState` and stores one JSON snapshot at
   `<config>/project-sidebar-sync.json` on the server machine (`OPENCODE_CONFIG_DIR` or
   `~/.config/opencode`; atomic temp+rename writes, serialized). The GUI's **Sync** tab enables sync
-  (`sync-enabled`, default off), chooses a connected server (`sync-server` from `Servers.List()`),
-  shows status (`sync-status` memory), and offers **Sync now**. The local baseline lives in
+  (`sync-enabled`, default off) without a server picker: turning it on targets the local server
+  (`sync-server` defaults to `local`). Discovery probes connected servers from `Servers.List()`
+  with `getState`; when a server other than the current target holds sync data, `sync-offer`
+  (memory) shows an **Enable sync** / **Switch sync** action in the Sync tab and a confirmation
+  prompt asks to enable or switch sync to that server (dismissed server keys are not prompted again
+  for the session). The tab shows the automatic target/status (`sync-status` memory) and
+  **Sync now**; discovery runs at startup, on server-list changes, on the minute tick, and on
+  visibility regain. The local baseline lives in
   `sync-meta`; `sync-device` identifies this machine. Portable state uses normalized project folder
   keys (`dir:<normalized>`) and session IDs; legacy `server::scope` / `server::session` keys remain
   recognized by view/action lookups, toggles, drag/reorder, and fold headings
@@ -272,7 +278,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     and **Feedback** email (`omidrezakeshtkar@outlook.com`, opens `mailto:`) links through the
     host's external opener.
   - **Updates from GitHub** (`src/update.ts`, in the modal's About tab and the **Updates** card on
-    the settings page): shows version `1.3.0` and a link to
+    the settings page): shows version `1.4.0` and a link to
     `https://github.com/omidnw/project-navigator`, with **Check for updates** and **Update from
     GitHub** buttons. Check fetches `https://api.github.com/repos/omidnw/project-navigator/commits/main`
     and stores `latestCommit`, `latestSubject`, `latestDate`, and `checkedAt` in `update-state`
@@ -381,7 +387,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   y=70 → -175, lumen y=104.88 → -140.13). A 1x/900 pt window gives the same 660 pt maxH as a
   2x/1800 pt physical bounds.
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
-  version `1.3.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
+  version `1.4.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
   Navigation; the Projects section still renders; and right-clicking a Home session row opens
   the host Session menu with **Pin in Project sidebar** and **Mute in Project sidebar**. Clicking
@@ -401,7 +407,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (341 checks) now also covers Open in editor platform normalization, macOS
+- The Bun test harness (344 checks) now also covers Open in editor platform normalization, macOS
   Unix probe and Windows PowerShell probe scripts, catalog-ordered host `OpenInApps` + probe
   merging, base64 PNG decoding, macOS ICNS and Windows executable icon extraction scripts,
   `prepareEditorIcons` host-icon preservation, editor picker popover registration/rendering with
@@ -418,7 +424,8 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   persistence, scoped pinned/status keys, project-limit slicing, unchanged single-server layout),
   server JSON sync snapshot normalization/entry application, atomic JSON file store and bad-JSON
   recovery, portable project/session/fold lookup and toggling, sync engine first push/pull, baseline
-  list diff merges and removal propagation, hidden-map merges, RPC failure status, and the Sync
+  list diff merges and removal propagation, hidden-map merges, RPC failure status, automatic
+  local-server sync target on enable, remote sync offer detection/prompt acceptance, and the Sync
   settings tab controls,
   project search requests (directory/title query/cursor pagination), infinite-scroll
   loading, archived markers, server-error handling, search close and Escape, collapsible

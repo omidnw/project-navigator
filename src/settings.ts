@@ -139,11 +139,11 @@ const TEXTS = {
   },
   syncEnabled: {
     title: "Sync plugin state",
-    description: "Share pins, hidden sessions, and settings through an OpenCode server.",
+    description: "Share pins, hidden sessions, and settings through OpenCode's server connection.",
   },
-  syncServer: {
-    title: "Sync server",
-    description: "Connected OpenCode server that stores the shared JSON snapshot.",
+  syncStatus: {
+    title: "Sync status",
+    description: "Synced with this computer's server unless a connected server offers sync.",
   },
 };
 
@@ -357,48 +357,21 @@ function sessionSettingsRows(view: View, stores: Stores, prefix: string, tools: 
   ];
 }
 
-function syncServerOptions(services: Services | undefined, current: string): UiSelectOption[] {
-  const options: UiSelectOption[] = [];
+function syncTargetName(services: Services | undefined, key: string): string {
+  const normalized = String(key || "local").trim() || "local";
   try {
     const listed = services?.servers && typeof services.servers.List === "function" ? services.servers.List() : [];
     if (Array.isArray(listed)) {
-      for (const info of listed) {
-        if (!info || typeof info.key !== "string" || info.key.length === 0) continue;
-        if (options.some((option) => option.value === info.key)) continue;
-        const name = String(info.name || "").trim() || (info.key === "local" ? "Local" : info.key);
-        const badge = typeof info.label === "string" && info.label.trim() ? " (" + info.label.trim() + ")" : "";
-        options.push({ value: info.key, label: name + badge + (info.isLocal ? " · this computer" : "") });
+      const info = listed.find((item) => item && item.key === normalized);
+      if (info) {
+        const name = String(info.name || "").trim();
+        if (name) return name;
       }
     }
   } catch {
     // Server list is optional on older hosts.
   }
-  if (current && !options.some((option) => option.value === current)) {
-    options.push({ value: current, label: current + " (unavailable)" });
-  }
-  return options;
-}
-
-function syncServerControl(view: View, key: string, stores: Stores, services: Services | undefined): UiNode {
-  const current = String(stores.syncServer.Get() || "");
-  const options = syncServerOptions(services, current);
-  if (options.length === 0) {
-    return ui.text("Connect an OpenCode server to choose where state syncs.", {
-      key: key + "-empty",
-      size: 12,
-      color: "text-weak",
-      wrap: true,
-    });
-  }
-  return ui.select({
-    key,
-    value: current,
-    placeholder: "Choose a server",
-    options,
-    onChange: view.Handler((event) => {
-      stores.syncServer.Set(String(event.value ?? ""));
-    }),
-  });
+  return normalized === "local" ? "This Computer" : normalized;
 }
 
 function syncSettingsRows(
@@ -409,7 +382,53 @@ function syncSettingsRows(
   sync: SyncController | undefined,
 ): UiNode[] {
   const status = (sync && sync.status ? sync.status() : stores.syncStatus.Get()) || { phase: "off", message: "Off" };
+  const enabled = stores.syncEnabled.Get() === true;
+  const targetKey = String(stores.syncServer.Get() || "local").trim() || "local";
+  const targetName = syncTargetName(services, targetKey);
+  const offerStore = (stores as any).syncOffer;
+  const offer = (offerStore && typeof offerStore.Get === "function" ? offerStore.Get() : null) as
+    | { serverKey?: string; serverName?: string; revision?: number }
+    | null;
+  const offerAvailable = !!offer && typeof offer.serverKey === "string" && (!enabled || offer.serverKey !== targetKey);
   const color: SemanticToken = status.phase === "error" ? "status-danger" : "text-weak";
+  const statusText = enabled ? targetName + " · " + (status.message || "Off") : status.message || "Off";
+  const statusControls: UiNode[] = [
+    ui.text(statusText, {
+      key: prefix + "-sync-status-text",
+      size: 12,
+      color,
+      wrap: true,
+      grow: 1,
+    }),
+  ];
+  if (offerAvailable && offer) {
+    statusControls.push(
+      ui.button({
+        key: prefix + "-sync-offer",
+        text: enabled ? "Switch sync" : "Enable sync",
+        variant: "primary",
+        size: "small",
+        label: (enabled ? "Switch sync to " : "Enable sync from ") + String(offer.serverName || offer.serverKey || ""),
+        onPress: view.Handler(() => {
+          if (sync) sync.acceptOffer();
+        }),
+      }),
+    );
+  } else {
+    statusControls.push(
+      ui.button({
+        key: prefix + "-sync-now",
+        text: "Sync now",
+        variant: "outline",
+        size: "small",
+        label: "Sync now",
+        disabled: !sync || !enabled,
+        onPress: view.Handler(async () => {
+          if (sync) await sync.syncNow();
+        }),
+      }),
+    );
+  }
   return [
     ui.settingsRow(
       { id: prefix + "-sync-enabled", ...TEXTS.syncEnabled },
@@ -417,36 +436,20 @@ function syncSettingsRows(
         view,
         prefix + "-sync-enabled-control",
         TEXTS.syncEnabled.title,
-        stores.syncEnabled.Get() === true,
+        enabled,
         (checked) => stores.syncEnabled.Set(checked),
       ),
     ),
     ui.settingsRow(
-      { id: prefix + "-sync-server", ...TEXTS.syncServer },
-      syncServerControl(view, prefix + "-sync-server-control", stores, services),
-    ),
-    ui.settingsRow(
-      { id: prefix + "-sync-status", title: "Sync status", description: "Last result of syncing with the selected server." },
-      ui.row({ key: prefix + "-sync-status-row", gap: 6, align: "center" }, [
-        ui.text(status.message || "Off", {
-          key: prefix + "-sync-status-text",
-          size: 12,
-          color,
-          wrap: true,
-          grow: 1,
-        }),
-        ui.button({
-          key: prefix + "-sync-now",
-          text: "Sync now",
-          variant: "outline",
-          size: "small",
-          label: "Sync now",
-          disabled: !sync || stores.syncEnabled.Get() !== true || !String(stores.syncServer.Get() || "").trim(),
-          onPress: view.Handler(async () => {
-            if (sync) await sync.syncNow();
-          }),
-        }),
-      ]),
+      {
+        id: prefix + "-sync-status",
+        title: TEXTS.syncStatus.title,
+        description:
+          offerAvailable && offer
+            ? "Server " + String(offer.serverName || offer.serverKey || "") + " has Project sidebar sync (revision " + String(offer.revision || 0) + ")."
+            : TEXTS.syncStatus.description,
+      },
+      ui.row({ key: prefix + "-sync-status-row", gap: 6, align: "center" }, statusControls),
     ),
   ];
 }
@@ -595,6 +598,7 @@ export function registerSettings(
         stores.syncEnabled.Version(),
         stores.syncServer.Version(),
         stores.syncStatus.Version(),
+        stores.syncOffer.Version(),
         settingsTab.Version(),
         stores.updateState.Version(),
         updateActivity.Version(),
@@ -719,9 +723,9 @@ export function registerSettings(
         keywords: "sync server pins settings devices json",
       },
       {
-        id: "project-sidebar-page-sync-server",
-        ...TEXTS.syncServer,
-        keywords: "sync server choose device json",
+        id: "project-sidebar-page-sync-status",
+        ...TEXTS.syncStatus,
+        keywords: "sync status server offer devices json",
       },
     ],
     render: (view) => {

@@ -6,7 +6,7 @@ import {
   normalizeSyncMeta,
   plainJson,
 } from "./sync-state";
-import type { SyncMeta, SyncStatus } from "./sync-state";
+import type { SyncMeta, SyncOffer, SyncStatus } from "./sync-state";
 import { groupSessions } from "./sessions";
 import type { HiddenMap, ProjectGroup } from "./sessions";
 import { serverDisplay } from "./servers";
@@ -294,6 +294,9 @@ export function mergeLocalChange(kind: SyncKind, base: unknown, local: unknown, 
 
 export interface SyncController {
   syncNow(reason?: string): Promise<void>;
+  discover(): Promise<void>;
+  acceptOffer(): void;
+  dismissOffer(): void;
   schedule(seconds?: number): void;
   status(): SyncStatus;
   dispose(): void;
@@ -311,7 +314,9 @@ export function createSync(deps: SyncDeps): SyncController {
   let again = false;
   let applying = false;
   let disposed = false;
+  let prompting = false;
   let scheduled: any = null;
+  const dismissedOffers = new Set<string>();
 
   const setStatus = (status: SyncStatus): void => {
     const current = stores.syncStatus.Get();
@@ -326,6 +331,17 @@ export function createSync(deps: SyncDeps): SyncController {
       stores.syncDevice.Set(device);
     }
     return device;
+  };
+
+  const ensureTarget = (): string => {
+    const existing = String(stores.syncServer.Get() || "").trim();
+    if (existing) return existing;
+    try {
+      stores.syncServer.Set("local");
+    } catch {
+      // Store may be read-only during teardown.
+    }
+    return "local";
   };
 
   const applyValue = (spec: SyncedStoreSpec, portable: unknown, ctx: SyncContext): void => {
@@ -369,11 +385,7 @@ export function createSync(deps: SyncDeps): SyncController {
       setStatus({ phase: "off", message: "Off" });
       return;
     }
-    const serverKey = String(stores.syncServer.Get() || "").trim();
-    if (!serverKey) {
-      setStatus({ phase: "error", message: "Choose a sync server.", at: Date.now() });
-      return;
-    }
+    const serverKey = ensureTarget();
     if (!services.server || typeof services.server.RpcAsync !== "function") {
       setStatus({ phase: "error", message: "This host cannot call server sync.", at: Date.now() });
       return;
@@ -475,9 +487,10 @@ export function createSync(deps: SyncDeps): SyncController {
         if (entry) finalEntries[spec.name] = { updatedAt: entry.updatedAt, device: entry.device, value: plainJson(entry.value) };
       }
       stores.syncMeta.Set({ revision: snapshot.revision, entries: finalEntries });
+      const target = serverDisplay(services.servers, serverKey);
       setStatus({
         phase: "ok",
-        message: "Synced · revision " + snapshot.revision,
+        message: "Synced with " + target.name + " · revision " + snapshot.revision,
         at: Date.now(),
         revision: snapshot.revision,
       });
@@ -494,6 +507,132 @@ export function createSync(deps: SyncDeps): SyncController {
     }
   };
 
+  const discoveryServers = (): Array<{ key: string; name: string }> => {
+    const out: Array<{ key: string; name: string }> = [];
+    try {
+      const listed = services.servers && typeof services.servers.List === "function" ? services.servers.List() : [];
+      if (Array.isArray(listed)) {
+        for (const info of listed) {
+          if (!info || typeof info.key !== "string" || !info.key) continue;
+          if (out.some((item) => item.key === info.key)) continue;
+          out.push({ key: info.key, name: serverDisplay(services.servers, info.key).name });
+        }
+      }
+    } catch {
+      // Server list is optional on older hosts.
+    }
+    if (!out.some((item) => item.key === "local")) {
+      out.push({ key: "local", name: serverDisplay(services.servers, "local").name });
+    }
+    return out;
+  };
+
+  const enableWithServer = (serverKey: string): void => {
+    if (!serverKey) return;
+    try {
+      if (String(stores.syncServer.Get() || "").trim() !== serverKey) stores.syncServer.Set(serverKey);
+      if (stores.syncEnabled.Get() !== true) stores.syncEnabled.Set(true);
+    } catch {
+      // Store may be unavailable during teardown.
+    }
+    if (stores.syncEnabled.Get() === true) void syncNow();
+  };
+
+  const setOffer = (offer: SyncOffer | null): void => {
+    const offerStore = (stores as any).syncOffer;
+    if (!offerStore || typeof offerStore.Set !== "function") return;
+    const current = typeof offerStore.Get === "function" ? offerStore.Get() : null;
+    if (!offer && !current) return;
+    if (offer && current && current.serverKey === offer.serverKey && current.revision === offer.revision) return;
+    offerStore.Set(offer);
+  };
+
+  const acceptOffer = (): void => {
+    const offerStore = (stores as any).syncOffer;
+    const offer = offerStore && typeof offerStore.Get === "function" ? (offerStore.Get() as SyncOffer | null) : null;
+    if (!offer || typeof offer.serverKey !== "string" || !offer.serverKey) return;
+    setOffer(null);
+    enableWithServer(offer.serverKey);
+  };
+
+  const dismissOffer = (): void => {
+    const offerStore = (stores as any).syncOffer;
+    const offer = offerStore && typeof offerStore.Get === "function" ? (offerStore.Get() as SyncOffer | null) : null;
+    if (offer && typeof offer.serverKey === "string" && offer.serverKey) dismissedOffers.add(offer.serverKey);
+    setOffer(null);
+  };
+
+  const discover = async (): Promise<void> => {
+    if (disposed) return;
+    if (!services.server || typeof services.server.RpcAsync !== "function") return;
+    const currentTarget = stores.syncEnabled.Get() === true ? String(stores.syncServer.Get() || "").trim() : "";
+    const candidates = discoveryServers().filter((item) => item.key !== currentTarget);
+    let best: { key: string; name: string; revision: number; latest: number } | null = null;
+    for (const item of candidates) {
+      try {
+        const res = await services.server.RpcAsync("project-sidebar", "getState", {}, { server: item.key, timeout: 5 });
+        if (!res || !res.ok) continue;
+        const snapshot = normalizeSnapshot(res.json);
+        if (snapshot.revision <= 0 && Object.keys(snapshot.stores).length === 0) continue;
+        const latest = Object.keys(snapshot.stores).reduce(
+          (max, name) => Math.max(max, snapshot.stores[name]?.updatedAt || 0),
+          0,
+        );
+        if (!best || snapshot.revision > best.revision || (snapshot.revision === best.revision && latest > best.latest)) {
+          best = { key: item.key, name: item.name, revision: snapshot.revision, latest };
+        }
+      } catch {
+        // Server has no sync RPC, is offline, or refused the request.
+      }
+    }
+    if (disposed) return;
+    if (!best) {
+      setOffer(null);
+      return;
+    }
+    const offer: SyncOffer = { serverKey: best.key, serverName: best.name, revision: best.revision };
+    setOffer(offer);
+    if (prompting || dismissedOffers.has(best.key)) return;
+    const dialog = services.dialog;
+    if (!dialog || typeof dialog.ConfirmAsync !== "function") return;
+    let anyOpen = false;
+    try {
+      anyOpen = typeof dialog.AnyOpen === "function" ? dialog.AnyOpen() === true : false;
+    } catch {
+      anyOpen = false;
+    }
+    if (anyOpen) return;
+    prompting = true;
+    try {
+      const enabledAlready = stores.syncEnabled.Get() === true;
+      const accepted = await dialog.ConfirmAsync({
+        title: enabledAlready ? "Switch Project sidebar sync?" : "Enable Project sidebar sync?",
+        body:
+          'Server "' +
+          best.name +
+          '" has Project sidebar sync data (revision ' +
+          best.revision +
+          "). " +
+          (enabledAlready
+            ? "Use this server for sync instead?"
+            : "Turn on sync with this server and load its pins and settings?"),
+        confirmLabel: enabledAlready ? "Use this server" : "Enable sync",
+        cancelLabel: "Not now",
+      });
+      if (disposed) return;
+      if (accepted) {
+        setOffer(null);
+        enableWithServer(best.key);
+      } else {
+        dismissedOffers.add(best.key);
+      }
+    } catch {
+      // Dialog helpers may be unavailable on some hosts.
+    } finally {
+      prompting = false;
+    }
+  };
+
   for (const spec of SYNCED_STORES) {
     const store = (stores as any)[spec.key];
     if (store && store.Changed && typeof store.Changed.Connect === "function") {
@@ -504,21 +643,30 @@ export function createSync(deps: SyncDeps): SyncController {
   }
   if (stores.syncEnabled.Changed && typeof stores.syncEnabled.Changed.Connect === "function") {
     stores.syncEnabled.Changed.Connect((value: boolean) => {
-      if (value === true) void syncNow();
-      else setStatus({ phase: "off", message: "Off" });
+      if (value === true) {
+        ensureTarget();
+        void syncNow();
+      } else {
+        setStatus({ phase: "off", message: "Off" });
+      }
     });
   }
   if (stores.syncServer.Changed && typeof stores.syncServer.Changed.Connect === "function") {
     stores.syncServer.Changed.Connect(() => schedule(0));
   }
   if (stores.syncEnabled.Get() === true) {
+    ensureTarget();
     void syncNow();
   } else {
     setStatus({ phase: "off", message: "Off" });
   }
+  void discover();
 
   return {
     syncNow,
+    discover,
+    acceptOffer,
+    dismissOffer,
     schedule,
     status: () => stores.syncStatus.Get() || { phase: "off", message: "Off" },
     dispose: () => {

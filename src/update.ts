@@ -3,7 +3,7 @@
 // the installed plugin folder (`~/.config/opencode/plugins/project-sidebar` or
 // `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`).
 
-export const PLUGIN_VERSION = "1.3.0";
+export const PLUGIN_VERSION = "1.4.0";
 export const PLUGIN_REPO_URL = "https://github.com/omidnw/project-navigator";
 
 const REPO_OWNER = "omidnw";

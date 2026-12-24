@@ -904,29 +904,40 @@ const syncTabTabs = walk(syncTabNode).find((n) => n.kind === "tabs");
 const syncTabLists = walk(syncTabNode).filter((n) => n.kind === "settingsList");
 const syncTabControls = syncTabLists[0].rows.map((row) => row.control).filter(Boolean);
 const syncTabNodes = nodesIn(syncTabControls);
-const syncServerSelect = selectIn(syncTabControls.find((c) => c && c.props?.key === "project-sidebar-dialog-sync-server-control"));
 check(
-  "settings Sync tab shows enable, server picker, status and Sync now",
+  "settings Sync tab enables sync without a server picker",
   state["settings-tab"] === "sync" &&
     syncTabTabs.props.value === "sync" &&
     syncTabLists.length === 1 &&
     syncTabLists[0].props.key === "project-sidebar-settings-sync" &&
-    syncTabLists[0].rows.length === 3 &&
-    !!syncServerSelect &&
-    syncServerSelect.props.options.some((option) => option.value === "local") &&
+    syncTabLists[0].rows.length === 2 &&
+    !syncTabNodes.some((n) => n.kind === "select") &&
     syncTabNodes.some((n) => n.kind === "switch" && n.props?.key === "project-sidebar-dialog-sync-enabled-control") &&
     syncTabNodes.some((n) => n.kind === "button" && n.props?.key === "project-sidebar-dialog-sync-now" && n.props.disabled === true),
-  { state: state["settings-tab"], rows: syncTabLists[0] && syncTabLists[0].rows.length, options: syncServerSelect && syncServerSelect.props.options },
+  { state: state["settings-tab"], rows: syncTabLists[0] && syncTabLists[0].rows.length, kinds: syncTabNodes.map((n) => n.kind) },
 );
 state["sync-enabled"] = true;
-state["sync-server"] = "local";
 const syncNowNode = dialogSpec.render(view, {});
 const syncNowList = walk(syncNowNode).find((n) => n.kind === "settingsList");
 const syncNowControls = syncNowList ? syncNowList.rows.map((row) => row.control).filter(Boolean) : [];
 const syncNowButton = nodesIn(syncNowControls).find((n) => n.kind === "button" && n.props?.key === "project-sidebar-dialog-sync-now");
-check("settings Sync now enables once sync has a server", !!syncNowButton && syncNowButton.props.disabled === false, syncNowButton && syncNowButton.props);
+check("settings Sync now enables as soon as sync is on", !!syncNowButton && syncNowButton.props.disabled === false, syncNowButton && syncNowButton.props);
 state["sync-enabled"] = false;
 state["sync-server"] = "";
+state["sync-offer"] = { serverKey: "remote", serverName: "Server B", revision: 2 };
+const offerNode = dialogSpec.render(view, {});
+const offerList = walk(offerNode).find((n) => n.kind === "settingsList");
+const offerControls = offerList ? offerList.rows.map((row) => row.control).filter(Boolean) : [];
+const offerButton = nodesIn(offerControls).find((n) => n.kind === "button" && n.props?.key === "project-sidebar-dialog-sync-offer");
+const offerDescription = offerList ? offerList.rows[1]?.props?.description || "" : "";
+check(
+  "settings Sync tab offers sync from a server that has sync data",
+  !!offerButton &&
+    offerButton.props.text === "Enable sync" &&
+    /Server B has Project sidebar sync \(revision 2\)/.test(offerDescription),
+  { button: offerButton && offerButton.props, description: offerDescription },
+);
+state["sync-offer"] = null;
 delete state["sync-status"];
 sessionsTabTabs.props.onChange({ value: "about" });
 const aboutTabNode = dialogSpec.render(view, {});
@@ -957,7 +968,7 @@ check("settings dialog tabs switch to About with Updates and About cards", state
   const updatesNodes = nodesIn(updatesList.rows);
   const versionText = updatesNodes.find((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-version")?.content;
   const repoLink = updatesNodes.find((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "https://github.com/omidnw/project-navigator"));
-  check("updates card shows plugin version and repository link", versionText === "Version 1.3.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
+  check("updates card shows plugin version and repository link", versionText === "Version 1.4.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
   const checkButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check");
   const installButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install");
   check("updates card has check and install buttons", !!checkButton && !!installButton && checkButton.props.text === "Check for updates" && installButton.props.text === "Update from GitHub", { check: checkButton && checkButton.props, install: installButton && installButton.props });
@@ -1004,7 +1015,7 @@ check("settings dialog tabs return to Projects", state["settings-tab"] === "proj
 }
 const dialogControlNodes = nodesIn(dialogControls());
 const dialogScrollSelect = dialogControlNodes.find((c) => c.kind === "select" && c.props?.key === "project-sidebar-dialog-project-scroll-control");
-check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 7 && dialogControlNodes.filter((c) => c.kind === "switch").length === 6 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
+check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 6 && dialogControlNodes.filter((c) => c.kind === "switch").length === 6 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
 dialogScrollSelect.props.onChange({ value: "full" });
 const dialogScrollFullControl = dialogControls()[6];
 check("full-height scroll mode explains it has no scroll", state["project-scroll"] === "full" && walk(dialogScrollFullControl).some((n) => n.kind === "text" && /Full height has no scroll/.test(n.content || "")), { state: state["project-scroll"], control: walk(dialogScrollFullControl).map((n) => n.content || n.props?.value) });
@@ -1258,10 +1269,10 @@ state["sort-mode"] = "running";
 check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
 const pageNode = settingsPages[0].render(view, {});
 const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
-check("settings page renders Projects, Sessions, Sync, Updates and About lists", pageLists.length === 5 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Sync" && pageLists[3].props.title === "Updates" && pageLists[4].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists[2].rows.length === 3 && pageLists.slice(0, 3).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[4].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.3.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
+check("settings page renders Projects, Sessions, Sync, Updates and About lists", pageLists.length === 5 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Sync" && pageLists[3].props.title === "Updates" && pageLists[4].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists[2].rows.length === 2 && pageLists.slice(0, 3).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[4].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.4.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
 const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
 const pageControlNodes = nodesIn(pageControls);
-check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 7 && pageControlNodes.filter((c) => c.kind === "switch").length === 6 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
+check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 6 && pageControlNodes.filter((c) => c.kind === "switch").length === 6 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
 const pagePlacementSelect = selectIn(pageControls[0]);
 check("settings page controls read stores", pagePlacementSelect.props.value === state.placement || pagePlacementSelect.props.value === "header", pagePlacementSelect.props.value);
 check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 13, settingsPages[0].entries);
@@ -2387,6 +2398,7 @@ check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::
     syncDevice: "",
     syncMeta: { revision: 0, entries: {} },
     syncStatus: { phase: "off", message: "Off" },
+    syncOffer: null,
   };
   const makeSyncStores = (overrides = {}) => {
     const out = {};
@@ -2451,7 +2463,7 @@ check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::
       JSON.stringify(serverSnapshot.stores["muted-sessions"].value) === JSON.stringify(["s1"]) &&
       serverSnapshot.stores["hidden-sessions"].value.s3?.forever === true &&
       serverSnapshot.stores["sort-mode"].value === "name" &&
-      rpcCalls.every((call) => call.rpcId === "project-sidebar" && call.options.server === "local"),
+      rpcCalls.filter((call) => call.method === "putState").every((call) => call.rpcId === "project-sidebar" && call.options.server === "local"),
     { statusA, revision: serverSnapshot.revision, pinned: serverSnapshot.stores["pinned-projects"], hidden: serverSnapshot.stores["hidden-sessions"] },
   );
 
@@ -2514,6 +2526,80 @@ check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::
       errorStores.pinned.Get().length === 0,
     errorStores.syncStatus.Get(),
   );
+  const autoStores = makeSyncStores({ syncEnabled: false, syncServer: "", syncDevice: "devAuto" });
+  const autoSync = createSync({ services: makeSyncServices(rpc), stores: autoStores, changed: { Fire() {} } });
+  autoStores.syncEnabled.Set(true);
+  const autoStatus = await waitForSync(autoStores);
+  check(
+    "turning sync on auto-selects the local server without a picker",
+    autoStores.syncServer.Get() === "local" &&
+      autoStatus.phase === "ok" &&
+      rpcCalls.some((call) => call.method === "getState" && call.options.server === "local"),
+    { server: autoStores.syncServer.Get(), status: autoStatus },
+  );
+  autoSync.dispose();
+
+  let offerSnapshot = {
+    version: 1,
+    revision: 2,
+    stores: { "pinned-projects": { updatedAt: 9000, device: "mac", value: ["dir:/w/alpha"] } },
+  };
+  const offerLocal = { version: 1, revision: 0, stores: {} };
+  const offerCalls = [];
+  const offerRpc = async (rpcId, method, input, options) => {
+    offerCalls.push({ method, server: options?.server });
+    const snap = options?.server === "remote" ? offerSnapshot : offerLocal;
+    if (method === "getState") return { ok: true, status: 200, json: { output: normalizeSnapshot(snap) } };
+    if (method === "putState") {
+      offerSnapshot = applySyncEntries(offerSnapshot, input.device, input.entries, 9100);
+      return { ok: true, status: 200, json: { output: normalizeSnapshot(offerSnapshot) } };
+    }
+    return { ok: false, status: 404, error: "unknown" };
+  };
+  const dialogCalls = [];
+  const offerStores = makeSyncStores({ syncEnabled: false, syncServer: "", syncDevice: "devOffer" });
+  const offerServices = {
+    ...makeSyncServices(offerRpc),
+    dialog: {
+      AnyOpen: () => false,
+      ConfirmAsync: async (opts) => {
+        dialogCalls.push(opts);
+        return true;
+      },
+    },
+  };
+  const offerSync = createSync({ services: offerServices, stores: offerStores, changed: { Fire() {} } });
+  let offerStatus = offerStores.syncStatus.Get();
+  for (let i = 0; i < 40; i++) {
+    offerStatus = offerStores.syncStatus.Get();
+    if (offerStores.syncServer.Get() === "remote" && offerStores.syncEnabled.Get() === true && (offerStatus.phase === "ok" || offerStatus.phase === "error")) break;
+    await wait();
+  }
+  await wait();
+  offerStatus = offerStores.syncStatus.Get();
+  check(
+    "connecting to a server with sync data prompts and enables sync from it",
+    dialogCalls.length === 1 &&
+      dialogCalls[0].title === "Enable Project sidebar sync?" &&
+      /Server B/.test(dialogCalls[0].body || "") &&
+      /revision 2/.test(dialogCalls[0].body || "") &&
+      offerStores.syncServer.Get() === "remote" &&
+      offerStores.syncEnabled.Get() === true &&
+      JSON.stringify(offerStores.pinned.Get()) === JSON.stringify(["dir:/w/alpha"]) &&
+      offerStatus.phase === "ok" &&
+      offerStores.syncOffer.Get() === null &&
+      offerCalls.some((call) => call.method === "getState" && call.server === "remote"),
+    {
+      dialogCalls,
+      server: offerStores.syncServer.Get(),
+      enabled: offerStores.syncEnabled.Get(),
+      pinned: offerStores.pinned.Get(),
+      offer: offerStores.syncOffer.Get(),
+      status: offerStatus,
+    },
+  );
+  offerSync.dispose();
+
   syncA.dispose();
   syncB.dispose();
   errorSync.dispose();

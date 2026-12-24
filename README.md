@@ -9,7 +9,7 @@ pinned, and active work bubbles up.
 It is written in TypeScript and loaded directly by OpenCode Desktop (no build step), in
 OpenCode Desktop 2.6.7 (stable, host contract 1.23; manifest contract 1.22) and 0.0.0-dev-1491 (dev, contract 1.22), and runs
 safely where optional desktop services are absent (OpenCode Web and remote servers). Plugin
-version is `1.3.0`. Compatibility with contract 1.21 hosts is kept at runtime: older hosts
+version is `1.4.0`. Compatibility with contract 1.21 hosts is kept at runtime: older hosts
 load a newer minor contract with one warning, commands still register, and the new `session.row`
 host-menu contribution is skipped. It requests `server-write` (Rename, Archive/Restore and Delete
 session), `workspace-write` (the Save-As dialog for Export), `network` + `process` (checking GitHub and
@@ -86,9 +86,12 @@ All screenshots use the headless fixture's fake demo project and session data.
   `Servers` service with its optional badge (such as `SSH`) and project count. Pinned/Projects
   subsections and status buckets stay inside their server section, fold state persists in
   `collapsed-sections`, and lists with only one server keep the flat layout unchanged.
-- **Cross-device sync through an OpenCode server:** enable **Sync plugin state** in the **Sync**
-  settings tab, choose a connected server, and the plugin stores a portable JSON snapshot on that
-  server (`<config>/project-sidebar-sync.json`, where config is `$OPENCODE_CONFIG_DIR` or
+- **Cross-device sync through an OpenCode server:** switch on **Sync plugin state** in the **Sync**
+  settings tab; no server picker is needed because syncing starts on this computer's own OpenCode
+  server (the source machine's state is uploaded automatically). When another Desktop connects to
+  a server that already holds Project sidebar sync data, the plugin detects it and asks whether to
+  enable sync with that server. The plugin stores a portable JSON snapshot on the sync server
+  (`<config>/project-sidebar-sync.json`, where config is `$OPENCODE_CONFIG_DIR` or
   `~/.config/opencode`). Pins, hidden/muted sessions, expanded/collapsed state, ordering, and
   settings are encoded with portable identities (normalized project folder paths and session IDs)
   and merged through server RPC, so an MSI PC connected to the MacBook's OpenCode server (or a
@@ -141,7 +144,7 @@ All screenshots use the headless fixture's fake demo project and session data.
 - **Settings:** a compact tabbed modal (**Projects**, **Sessions**, **Sync**, **About**) from the
   header gear and a matching **Project sidebar** settings page; controls cover placement, limits
   and custom numbers, drag handles, section headings, project status style, OpenCode action rows,
-  and the Sync card (enable switch, server picker, status, **Sync now**).
+  and the Sync card (enable switch, automatic server status, remote-server offer, **Sync now**).
 - **Commands and native menus:** palette commands with keybinds plus contract-1.22 `session.row`
   Pin/Unpin and Mute/Unmute contributions; plugin rows keep full right-click menus for Rename,
   Copy, Export, Pin, Mute, Hide, Archive / Restore from archive, and Delete.
@@ -172,14 +175,14 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 
 | File | Purpose |
 | --- | --- |
-| `plugin.toml` | Manifest: id `project-sidebar`, version `1.3.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, thirty stores. |
+| `plugin.toml` | Manifest: id `project-sidebar`, version `1.4.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, thirty stores. |
 | `server.ts`, `rpc.ts` | Hybrid server half discovered by the OpenCode server from the same plugin folder: `Plugin.define` id `project-sidebar` registers the `project-sidebar` RPC contract (`getState`, `putState`) backed by the server JSON snapshot file. `tsconfig.server.json` and `types/` typecheck this half. |
 | `src/index.ts` | Entry: gets services/stores, connects session/tab/route/server-list signals and the minute tick, creates actions, registers native contributions and settings, attaches the slot at `sidebar.section` or `sidebar.footer` from the placement setting. |
 | `src/contributions.ts` | Host contract check, two palette commands with keybinds, and the four contract-1.22 `session.row` Pin/Unpin and Mute/Unmute menu contributions. |
 | `src/state.ts` | Typed service getters (`createServices`, including `Commands` and optional `Servers`, with `optionalService` for host services unavailable on Web), the thirty persisted stores (`createStores`, including `project-scroll`, `update-state`, `collapsed-sections`, `show-managed-sessions`, and the local `sync-enabled` / `sync-server` / `sync-device` / `sync-meta` stores), and the ephemeral `search-project`, `archived-sessions`, and `sync-status` memory stores. |
 | `src/sync-state.ts`, `src/server-sync.ts`, `src/sync.ts` | Portable JSON snapshot format and entry application (`sync-state.ts`); server JSON file store (`project-sidebar-sync.json`, atomic serialized writes) and RPC handlers (`server-sync.ts`); GUI sync engine with portable project/session/fold encoding, baseline diffs, merge rules, debounced scheduling, RPC calls, and status (`sync.ts`). |
 | `src/update.ts` | GitHub updater: checks `omidnw/project-navigator` `main` commit, downloads the matching codeload archive, validates and installs it into `~/.config/opencode/plugins/project-sidebar` (or `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`) with Unix and Windows scripts and backup/restore, including the server half (`server.ts`, `rpc.ts`, `types/`, `tsconfig.server.json`); reports desktop-only install when `Process` is unavailable. |
-| `src/settings.ts` | Compact tabbed `Project sidebar settings` modal (`AddDialog` with `ui.dialogHeader` + `ui.tabs`: Projects, Sessions, Sync, About; the About tab carries Updates + About cards, with a stacked-card fallback when `ui.tabs` is absent) and dedicated `Project sidebar` settings page (`AddSettingsPage`) with stacked Projects, Sessions, Sync, Updates, and About cards, sharing the controls: Sidebar position, OpenCode actions, Projects scroll, Projects shown, Project drag handles, Pinned projects section, Project status style, Sessions per project, Pinned sessions section, Session drag handles, Show managed sessions, Sync plugin state, Sync server picker from `Servers.List()`, status and Sync now (native `ui.select` / `ui.switch` / button controls; Projects shown and Sessions per project use 3 / 6 / 9 / 12 / 15 presets, All, and a separate Custom button opening a prompt), plus Check for updates / Update from GitHub controls and the About card with author and contact links. |
+| `src/settings.ts` | Compact tabbed `Project sidebar settings` modal (`AddDialog` with `ui.dialogHeader` + `ui.tabs`: Projects, Sessions, Sync, About; the About tab carries Updates + About cards, with a stacked-card fallback when `ui.tabs` is absent) and dedicated `Project sidebar` settings page (`AddSettingsPage`) with stacked Projects, Sessions, Sync, Updates, and About cards, sharing the controls: Sidebar position, OpenCode actions, Projects scroll, Projects shown, Project drag handles, Pinned projects section, Project status style, Sessions per project, Pinned sessions section, Session drag handles, Show managed sessions, Sync plugin state, automatic sync target/status, remote-server sync offer and Sync now (native `ui.select` / `ui.switch` / button controls; Projects shown and Sessions per project use 3 / 6 / 9 / 12 / 15 presets, All, and a separate Custom button opening a prompt), plus Check for updates / Update from GitHub controls and the About card with author and contact links. |
 | `src/constants.ts` | Limits, tile colors, tile image style, OpenCode favicon/ids, sort modes, group buckets, status ranks/labels/dot fills (including finished `status-success`), project status styles, hide choices and action modes. |
 | `src/format.ts` | Pure helpers: folder name/path normalization, initials, relative times, fallback-title check, session keys, list/object utilities. |
 | `src/sessions.ts` | Session status ranking, hidden/reply rules, grouping into projects with automatic same-path project merging and alias-key helpers, project sorting. |
@@ -193,10 +196,10 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/view.ts` | UI composition of the Projects header, collapsible server sections (Server → Projects → Sessions), project and session rows with nested guide rail, new-session draft rows under their project folder with close action, collapsible Pinned/Projects and Pinned/Sessions headers, inline project search field/results with archived markers, restore action and scroll loading, finished-unread indicators before project names, status colors, hover action overlays (New session, Search, Pin, restore, drag grips), project/session Show N more and session Show less buttons, limits and list sections. |
 | `icons/pin.svg`, `icons/sessions-stack.svg`, `icons/editor-*.svg` | Plugin icons: the pushpin (`pin` is not built in), the Home/sessions-stack glyph matching OpenCode's sidebar action, and the bundled monochrome fallback icons for the Open in editor picker. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (341 checks) covering menus, Open in editor detection/real icon extraction/picker popover/launching and fallback icons, Archive/Archive failure/Restore requests, hiding archived sessions from project rows, server archive/unarchive events, new-session draft rows (focus, close without creating a session, project scoping), settings tabs including Sync, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, duplicate-path project merging and alias state, managed-session filtering and settings toggle, project session search/pagination/infinite scroll, collapsible headers and guide rail, Web-safe optional services and updater guard, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, one-shot Show-more scroll, multi-server sections with named headings/fallbacks/collapse/scoped keys, server JSON snapshot/merge/file store, portable project/session/fold keys, sync engine push/pull/diff/error flows, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (344 checks) covering menus, Open in editor detection/real icon extraction/picker popover/launching and fallback icons, Archive/Archive failure/Restore requests, hiding archived sessions from project rows, server archive/unarchive events, new-session draft rows (focus, close without creating a session, project scoping), settings tabs including Sync, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, duplicate-path project merging and alias state, managed-session filtering and settings toggle, project session search/pagination/infinite scroll, collapsible headers and guide rail, Web-safe optional services and updater guard, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, one-shot Show-more scroll, multi-server sections with named headings/fallbacks/collapse/scoped keys, server JSON snapshot/merge/file store, portable project/session/fold keys, sync engine push/pull/diff/error flows, automatic local-server sync enable, remote sync offer detection/prompt, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `docs/REFERENCE.md` | Detailed behavior, settings, gestures, and the full verification history moved out of the README. |
-| `CHANGELOG.md` | Release history and highlights, including the 1.3.0 sync and multi-server sections, and the 1.2.0 archive/draft and 1.1.0 search, merge, managed-session, and Web/remote changes. |
+| `CHANGELOG.md` | Release history and highlights, including the 1.4.0 automatic sync discovery fix, 1.3.0 sync and multi-server sections, and the 1.2.0 archive/draft and 1.1.0 search, merge, managed-session, and Web/remote changes. |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
 | `.gitignore` | Excludes `node_modules/`, `.DS_Store`, and the local update-check baseline. |
 
@@ -236,7 +239,7 @@ To try the workspace copy for one launch without installing:
 ### Update from GitHub
 
 Open **Project sidebar settings → About** (or the **Updates** card on the Project sidebar settings
-page). The card shows version `1.3.0` and links to
+page). The card shows version `1.4.0` and links to
 [omidnw/project-navigator](https://github.com/omidnw/project-navigator):
 
 - **Check for updates** fetches the latest commit on GitHub `main` and compares it with the
@@ -324,19 +327,22 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   when the visible projects span more than one server, and a server's fold state is stored as
   `server:<key>` in `collapsed-sections`.
 - **State sync:** sync is off by default and requires the server half (`server.ts`, `rpc.ts`) to be
-  loaded by the selected OpenCode server; enable it on the machine whose layout you want first,
-  then on the other machine pick the same server. The snapshot JSON file lives on the server
-  machine at `<config>/project-sidebar-sync.json` and stores per-store entries with server
-  timestamps and revision numbers. Sync runs on startup, settings changes, debounced synced-state
-  changes, the minute tick, visibility regain, and **Sync now**; failures appear in the Sync status
-  line without changing local state. Local legacy server-scoped keys stay honored, decoded remote
-  state may use portable keys (`dir:<normalized folder>`, session IDs), and unresolved local-only
-  legacy keys are preserved locally while skipped from upload. `update-state`, memory stores
-  (search, archived-sessions, sync-status), and the local `sync-*` configuration stores are never
-  synced. Conflicts merge per store: lists remove locally deleted entries and append locally added
-  ones, hidden maps apply local additions/changes over remote, and scalar settings take the
-  locally changed value; a brand-new machine adopts server scalars and unions lists/rules so no
-  pins are lost.
+  loaded by the OpenCode server. Turning **Sync plugin state** on uses this computer's local
+  OpenCode server automatically; no server picker is needed. While another connected server
+  (detected with `Servers.List()` and a `getState` RPC probe) has sync data, the plugin offers
+  **Enable sync** in the Sync tab and asks a confirmation prompt to enable or switch sync to that
+  server. The snapshot JSON file lives on the server machine at
+  `<config>/project-sidebar-sync.json` and stores per-store entries with server timestamps and
+  revision numbers. Sync runs on startup, settings changes, debounced synced-state changes, the
+  minute tick, visibility regain, server-list changes, and **Sync now**; failures appear in the
+  Sync status line without changing local state. Local legacy server-scoped keys stay honored,
+  decoded remote state may use portable keys (`dir:<normalized folder>`, session IDs), and
+  unresolved local-only legacy keys are preserved locally while skipped from upload.
+  `update-state`, memory stores (search, archived-sessions, sync-status, sync-offer), and the local
+  `sync-*` configuration stores are never synced. Conflicts merge per store: lists remove locally
+  deleted entries and append locally added ones, hidden maps apply local additions/changes over
+  remote, and scalar settings take the locally changed value; a brand-new machine adopts server
+  scalars and unions lists/rules so no pins are lost.
 - Finished/unread tracking is in-memory for the plugin's lifetime: it observes working (`busy`) →
   finished (`idle`/`error`) transitions and clears a session's marker when it becomes the routed
   session or is opened from the plugin; the plugin API does not expose host read/unread marks, so
@@ -382,7 +388,7 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 ## Verification
 
 - `bun run typecheck` passes.
-- `bun test` passes **341/341** checks, including Open in editor platform probes, host
+- `bun test` passes **344/344** checks, including Open in editor platform probes, host
   `OpenInApps` matching, real app icon extraction and picker popover rendering, launch fallbacks,
   bundled fallback icons, contract 1.21 compatibility, security guards,
   scroll-mode defaults and DPI-scaled window bounds, one-shot Show-more reveal scroll, mocked
@@ -393,8 +399,9 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   Restore requests, hiding archived sessions from project rows plus server archive/unarchive
   events, multi-server sections (named headings, SSH badge, fallbacks, collapse persistence,
   scoped pinned/status keys, project-limit slicing, unchanged single-server layout), server JSON
-  sync snapshot/file-store/merge/portable-key/sync-engine checks including the Sync settings tab,
-  and new-session draft rows (project scoping, focus, close without creating a session).
+  sync snapshot/file-store/merge/portable-key/sync-engine checks including automatic local-server
+  enable, remote sync offer detection/prompt, and the Sync settings tab, and new-session draft
+  rows (project scoping, focus, close without creating a session).
 - Headless checks on OpenCode 2.6.4 stable and Dev cover commands and native menus, compact
   settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, the
   window-bound Projects section with global scrolling, **Show all** without selection jumps, and

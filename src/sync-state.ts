@@ -30,6 +30,13 @@ export interface SyncStatus {
   revision?: number;
 }
 
+/** A connected server that offers Project sidebar sync data. */
+export interface SyncOffer {
+  serverKey: string;
+  serverName: string;
+  revision: number;
+}
+
 export function emptySnapshot(): SyncSnapshot {
   return { version: 1, revision: 0, stores: {} };
 }
