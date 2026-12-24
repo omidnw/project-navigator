@@ -239,14 +239,50 @@ const openCodeActionRow = (
     ],
   );
 
+/** Reads all sessions from every connected server, falling back to the active server. */
+function listAllSessions(services: Services): Session[] {
+  try {
+    if (!services.sessions || typeof services.sessions.List !== "function") return [];
+    const listed = services.sessions.List({ server: "*" });
+    if (Array.isArray(listed)) return listed;
+  } catch {
+    // A server switch can briefly make the cross-server listing unreadable; retry the active server.
+  }
+  try {
+    if (!services.sessions || typeof services.sessions.List !== "function") return [];
+    const listed = services.sessions.List();
+    return Array.isArray(listed) ? listed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Reads the routed session without letting a transient host error blank the whole slot. */
+function routedSession(services: Services): Session | null {
+  try {
+    return services.sessions && typeof services.sessions.Routed === "function" ? services.sessions.Routed() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
+  try {
+    return renderSidebarInner(view, deps);
+  } catch {
+    // Swallow a transient render failure (e.g. while switching the active server); return no
+    // tree for this frame so the next route/session/server event rebuilds the sidebar normally
+    // instead of the host hiding the slot until the plugin reloads.
+    return null;
+  }
+}
+
+function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
   const { services, stores, actions, changed, searchEditor } = deps;
 
   const archivedKeys = new Set(stringList(stores.archivedSessions.Get()));
-  const listedSessions = services.sessions.List({ server: "*" });
-  const rawSessions = (Array.isArray(listedSessions) ? listedSessions : []).filter(
-    (session) => session && !archivedKeys.has(sessionKeyOf(session)),
-  );
+  const listedSessions = listAllSessions(services);
+  const rawSessions = listedSessions.filter((session) => session && !archivedKeys.has(sessionKeyOf(session)));
   const rawTopLevel = rawSessions.filter((session) => !session.parentId);
   if (rawTopLevel.length === 0) return null;
   let draftTabs: TabInfo[] = [];
@@ -275,14 +311,19 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
   const projectStatusStyle = projectStatusStyleOrDefault(stores.projectStatusStyle.Get());
   const openCodeActions = openCodeActionsOrDefault(stores.opencodeActions.Get());
   const projectScroll = projectScrollOrDefault(stores.projectScroll.Get());
-  const routeKind = typeof services.app.Route === "function" ? services.app.Route()?.kind || "" : "";
+  let routeKind = "";
+  try {
+    routeKind = typeof services.app.Route === "function" ? services.app.Route()?.kind || "" : "";
+  } catch {
+    routeKind = "";
+  }
   const renderNow = Date.now();
   const hiddenAmount = hiddenCount(rawSessions, hiddenMap, renderNow);
   const visibleAll = visibleSessions(rawSessions, hiddenMap, renderNow);
   const visibleForGroups = showManagedSessions ? visibleAll : visibleAll.filter((session) => !isManagedSession(session));
   if (visibleForGroups.filter((session) => session && !session.parentId).length === 0 && hiddenAmount === 0) return null;
   const all = groupSessions(visibleForGroups, mutedKeys, pinnedSessionKeys);
-  actions.syncSessionProgress(rawTopLevel, services.sessions.Routed());
+  actions.syncSessionProgress(rawTopLevel, routedSession(services));
 
   const baseVersion = [
     changed.Version(),
@@ -319,7 +360,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
   // pruned when a render skips them, so this subtree must not be wrapped in view.Memo.
   return (() => {
     const revealScroll = actions.consumeRevealScroll();
-    const routed = services.sessions.Routed();
+    const routed = routedSession(services);
     for (const group of all) {
       const entry = infos.get(group.key);
       applyProject(group, entry ? entry.info : null);

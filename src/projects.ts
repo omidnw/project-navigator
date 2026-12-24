@@ -71,7 +71,15 @@ export function projectInfos(Server: ServerService, groups: ProjectGroup[], vers
   const byServer = new Map<string, { generation: number; projects: Map<string, ProjectInfo> }>();
   for (const group of groups) {
     if (byServer.has(group.server)) continue;
-    const res = Server.Resource<ProjectInfo[]>("/api/project", version, false, { server: group.server });
+    let res: { json?: unknown; generation?: number } = { json: null, generation: 0 };
+    try {
+      if (Server && typeof Server.Resource === "function") {
+        res = Server.Resource<ProjectInfo[]>("/api/project", version, false, { server: group.server }) || res;
+      }
+    } catch {
+      // A server switch can briefly make one server's resource unreadable; keep its fallback tile.
+      res = { json: null, generation: 0 };
+    }
     const projects = new Map<string, ProjectInfo>();
     if (Array.isArray(res.json)) {
       for (const project of res.json) {
