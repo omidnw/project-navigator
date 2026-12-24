@@ -66,6 +66,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   Projects behave the same way with 3 / 6 / 9 / 12 / 15 presets, a custom whole number, and a
   **Show N more** button for hidden projects.
 - Click a session row to open or focus it in a tab (`Tabs.Open`).
+- **New-session drafts:** **New session** on a project (hover button or context menu) expands the
+  project and opens a draft tab in its folder (`Tabs.Open`). Open draft tabs from `Tabs.List()` are
+  matched to their project by server and normalized directory and rendered as **Draft** rows with
+  the project title, guide rail, selected state, and a close button. Clicking the row focuses the
+  tab (`Tabs.Focus`); closing calls `Tabs.Close` and creates no session, so the row disappears
+  without leaving an orphan session behind.
 - **Project search:** the hover overlay on every project row includes a magnifying-glass button
   (and the project context menu has **Search sessions**). It expands the project and shows an
   inline clearable `ui.field` under the row with a close button; Escape also closes it. Results
@@ -73,8 +79,9 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   sessions fetched from `GET /api/session?parentID=null&order=desc&limit=100&directory=…` (with
   `search=…` for the title query and `cursor=…` for **Load more**). Scroll containers also auto-load
   the next page when scrolled near the bottom (`event.fy >= 0.9`, guarded against duplicate loads).
-  Archived rows show an **Archived** marker; older rows open through `Tabs.Open` like local rows.
-  Managed sessions from the server are filtered from results unless **Show managed sessions** is on.
+  Archived rows show an **Archived** marker, a hover restore button, and **Restore from archive**
+  in their context menu; older rows open through `Tabs.Open` like local rows. Managed sessions
+  from the server are filtered from results unless **Show managed sessions** is on.
   Server failures show an inline message while local matches remain searchable.
 - **List options** with the rightmost sliders button in the Projects header (the app's native
   nested menu via `Menu.OpenAsync` at anchor `project-sidebar-sort`, mirroring the sidebar List
@@ -210,7 +217,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     and **Feedback** email (`omidrezakeshtkar@outlook.com`, opens `mailto:`) links through the
     host's external opener.
   - **Updates from GitHub** (`src/update.ts`, in the modal's About tab and the **Updates** card on
-    the settings page): shows version `1.1.0` and a link to
+    the settings page): shows version `1.2.0` and a link to
     `https://github.com/omidnw/project-navigator`, with **Check for updates** and **Update from
     GitHub** buttons. Check fetches `https://api.github.com/repos/omidnw/project-navigator/commits/main`
     and stores `latestCommit`, `latestSubject`, `latestDate`, and `checkedAt` in `update-state`
@@ -277,14 +284,21 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     (`hidden-sessions`). `Until reply` ends when the session's `messagesVersion` changes; timed
     entries expire on their own. While anything is hidden the submenu also offers
     **Show N hidden sessions**.
+  - **Archive / Restore from archive** — `PATCH /api/session/{id}` with `{ archived: true }` for
+    active rows, or `{ archived: false }` for archived search rows. An archived session is hidden
+    from normal project rows immediately, remains searchable with its **Archived** marker, and
+    updates its hover restore action and marker on restore. The `archived-sessions` memory store
+    also follows `session.archived` / `session.unarchived` server events so archives made outside
+    the plugin hide/show the same way. Failures appear as error toasts.
   - **Delete…** — confirmation dialog, `DELETE /api/session/{id}`, closes matching open tabs and
     clears the session's plugin preferences.
-- **Right-click a project row** for project actions: **New session** (draft tab in the project
-  folder via `Tabs.Open`), **Search sessions** / **Close session search**, **Pin / Unpin project**,
+- **Right-click a project row** for project actions: **New session** (expands the project and opens
+  a draft tab in the project folder via `Tabs.Open`; unstarted drafts show as closable **Draft**
+  rows under the project), **Search sessions** / **Close session search**, **Pin / Unpin project**,
   **Expand / Collapse sessions**, **Copy path**, **Copy name**, **Copy project ID** when it has one,
   and **Reveal in Finder / Show in Explorer / Reveal in File Manager** (`System.Reveal`).
 - **Right-click the Projects header** for **Hide / Show projects** and **Show N hidden sessions**.
-  Server failures from Rename, Export and Delete appear as error toasts.
+  Server failures from Rename, Export, Archive/Restore and Delete appear as error toasts.
 
 ## Verification
 
@@ -312,7 +326,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   y=70 → -175, lumen y=104.88 → -140.13). A 1x/900 pt window gives the same 660 pt maxH as a
   2x/1800 pt physical bounds.
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
-  version `1.1.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
+  version `1.2.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
   Navigation; the Projects section still renders; and right-clicking a Home session row opens
   the host Session menu with **Pin in Project sidebar** and **Mute in Project sidebar**. Clicking
@@ -332,9 +346,12 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (280 checks) now also covers command registration/keybinds and run actions,
+- The Bun test harness (295 checks) now also covers command registration/keybinds and run actions,
   the four `session.row` menu items, their `when` visibility, pin/unpin and mute/unmute store
-  updates, `hostContractAtLeast` parsing, duplicate-path project merging and alias pin/expand
+  updates, Archive/Archive failure/Restore requests, hiding archived rows from project rows,
+  server archive/unarchive events and archived-row restore actions, new-session
+  draft rows under matching projects with focus and close-without-session behavior,
+  `hostContractAtLeast` parsing, duplicate-path project merging and alias pin/expand
   state, project search requests (directory/title query/cursor pagination), infinite-scroll
   loading, archived markers, server-error handling, search close and Escape, collapsible
   Pinned/Projects and Pinned/Sessions headings, nested guide rail, managed-session filtering and

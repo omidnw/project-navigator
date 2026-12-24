@@ -13,6 +13,7 @@ export interface SessionMenuState {
   pinnedCount: number;
   muted: boolean;
   hiddenCount: number;
+  archived: boolean;
 }
 
 /** Builds the right-click menu for a session row (mirrors the native session menu). */
@@ -48,6 +49,7 @@ export function sessionMenuItems(session: Session, state: SessionMenuState): Men
   items.push(
     { id: "mute", title: state.muted ? "Unmute" : "Mute" },
     { id: "hide", title: "Hide", children: hideItems },
+    { id: state.archived ? "restore" : "archive", title: state.archived ? "Restore from archive" : "Archive" },
     { kind: "separator" },
     { id: "delete", title: "Delete…", danger: true },
   );

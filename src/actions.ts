@@ -2,7 +2,7 @@
 
 import { groupByOrDefault, hideActionOrDefault, HIDE_CHOICES, sortModeOrDefault } from "./constants";
 import { SETTINGS_DIALOG_ID } from "./settings";
-import { plainObject, sanitizeFileName, sessionKeyOf, stringList, toggled } from "./format";
+import { plainObject, sanitizeFileName, sessionKey, sessionKeyOf, stringList, toggled } from "./format";
 import { headerMenuItems, optionsMenuItems, projectMenuItems, sessionMenuItems } from "./menus";
 import { clearSessionProgress, updateSessionProgress } from "./progress";
 import type { SessionProgress, SessionProgressMap } from "./progress";
@@ -32,6 +32,9 @@ export interface ActionsDeps {
 
 export interface Actions {
   openSession(session: Session): void;
+  restoreSession(session: Session): void;
+  focusDraftTab(tabId: string): void;
+  closeDraftTab(tabId: string): void;
   toggleProject(group: ProjectGroup): void;
   togglePinProject(group: ProjectGroup): void;
   toggleShowAll(group: ProjectGroup): void;
@@ -62,7 +65,7 @@ export interface Actions {
   openSessionSearch(): void;
   toggleAutomations(): void;
   openOptionsMenu(): Promise<void>;
-  openSessionMenu(session: Session, event: UiEvent): Promise<void>;
+  openSessionMenu(session: Session, event: UiEvent, archived?: boolean): Promise<void>;
   openProjectMenu(group: ProjectGroup, event: UiEvent): Promise<void>;
   openHeaderMenu(event: UiEvent): Promise<void>;
   toggleProjectSearch(group: ProjectGroup): void;
@@ -300,6 +303,14 @@ export function createActions(deps: ActionsDeps): Actions {
     services.tabs.Open({ server: session.serverId || undefined, sessionId: session.id, focus: true });
   };
 
+  const focusDraftTab = (tabId: string): void => {
+    if (typeof services.tabs?.Focus === "function") services.tabs.Focus(tabId);
+  };
+
+  const closeDraftTab = (tabId: string): void => {
+    if (typeof services.tabs?.Close === "function") services.tabs.Close(tabId);
+  };
+
   const forgetSession = (session: Session): void => {
     const key = sessionKeyOf(session);
     const pinnedList = stringList(stores.pinnedSessions.Get());
@@ -360,6 +371,40 @@ export function createActions(deps: ActionsDeps): Actions {
     }
     if (saved) services.toast.Success("Session exported", name + ".json");
     else services.toast.Error("Export failed", "The file was not saved");
+  };
+
+  const setArchivedSessionKey = (key: string, archived: boolean): boolean => {
+    const list = stringList(stores.archivedSessions.Get());
+    const has = list.includes(key);
+    if (archived === has) return false;
+    stores.archivedSessions.Set(archived ? list.concat(key) : list.filter((item) => item !== key));
+    return true;
+  };
+
+  const setSessionArchived = async (session: Session, archived: boolean): Promise<void> => {
+    const res = await services.server.RequestAsync(
+      "PATCH",
+      "/api/session/" + services.server.EncodeUri(session.id),
+      { archived },
+      { server: session.serverId || "local" },
+    );
+    if (!res || !res.ok) {
+      services.toast.Error(
+        archived ? "Archive failed" : "Restore failed",
+        res && res.error ? res.error : archived ? "The server rejected the archive" : "The server rejected the restore",
+      );
+      return;
+    }
+    const key = sessionKeyOf(session);
+    setArchivedSessionKey(key, archived);
+    if (searchState.results.some((item) => item.id === session.id)) {
+      const nextArchived = Object.assign({}, searchState.archived);
+      if (archived) nextArchived[key] = true;
+      else delete nextArchived[key];
+      searchState = { ...searchState, archived: nextArchived };
+    }
+    services.toast.Success(archived ? "Session archived" : "Session restored", session.title || "");
+    changed.Fire();
   };
 
   const deleteSession = async (session: Session): Promise<void> => {
@@ -635,6 +680,8 @@ export function createActions(deps: ActionsDeps): Actions {
       hideSession(session, picked.slice(5));
       return;
     }
+    if (picked === "archive") return setSessionArchived(session, true);
+    if (picked === "restore") return setSessionArchived(session, false);
     if (picked === "delete") return deleteSession(session);
   };
 
@@ -679,7 +726,10 @@ export function createActions(deps: ActionsDeps): Actions {
   };
 
   const newSessionProject = (group: ProjectGroup): void => {
-    if (group.directory) services.tabs.Open({ server: group.server || undefined, directory: group.directory, focus: true });
+    if (!group.directory) return;
+    const expanded = stringList(stores.expanded.Get());
+    if (!groupHasKey(group, expanded)) stores.expanded.Set(expanded.concat(group.key));
+    services.tabs.Open({ server: group.server || undefined, directory: group.directory, focus: true });
   };
 
   const showAllHidden = (): void => {
@@ -743,7 +793,7 @@ export function createActions(deps: ActionsDeps): Actions {
     if (picked) await Promise.resolve(run(picked));
   };
 
-  const openSessionMenu = (session: Session, event: UiEvent): Promise<void> => {
+  const openSessionMenu = (session: Session, event: UiEvent, archived = false): Promise<void> => {
     const key = sessionKeyOf(session);
     const pinnedList = pinnedSessionsInProject(session);
     const items = sessionMenuItems(session, {
@@ -752,6 +802,7 @@ export function createActions(deps: ActionsDeps): Actions {
       pinnedCount: pinnedList.length,
       muted: stringList(stores.mutedSessions.Get()).includes(key),
       hiddenCount: hiddenNow(),
+      archived: archived === true,
     });
     return openMenuAt(event, "Session actions", items, (picked) => runSessionAction(picked, session));
   };
@@ -826,8 +877,28 @@ export function createActions(deps: ActionsDeps): Actions {
     if (picked) runOptionsAction(picked);
   };
 
+  const trackArchiveEvent = (archived: boolean, event: ServerEvent): void => {
+    const sessionId = event && event.data && typeof event.data.sessionID === "string" ? event.data.sessionID : "";
+    if (!sessionId) return;
+    const key = sessionKey(event.serverId || event.server || "local", sessionId);
+    if (setArchivedSessionKey(key, archived)) changed.Fire();
+  };
+  if (typeof services.server?.OnEvent === "function") {
+    try {
+      services.server.OnEvent("session.archived", { server: "*" }).Connect((event) => trackArchiveEvent(true, event));
+      services.server.OnEvent("session.unarchived", { server: "*" }).Connect((event) => trackArchiveEvent(false, event));
+    } catch {
+      // Event streams are optional on some hosts; PATCH results still update the local archive map.
+    }
+  }
+
   return {
     openSession,
+    restoreSession: (session) => {
+      void setSessionArchived(session, false);
+    },
+    focusDraftTab,
+    closeDraftTab,
     toggleProject,
     togglePinProject,
     toggleShowAll,

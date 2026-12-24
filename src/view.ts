@@ -17,7 +17,7 @@ import {
   projectStatusStyleOrDefault,
   sortModeOrDefault,
 } from "./constants";
-import { initialOf, plainObject, sessionKeyOf, stringList, timeAgo } from "./format";
+import { initialOf, normalizeDirectory, plainObject, sessionKeyOf, stringList, timeAgo } from "./format";
 import { applyProject, projectInfos } from "./projects";
 import { groupHasKey, groupSessions, groupStoredKey, hiddenCount, isHiddenSpec, isManagedSession, projectBucket, sortProjects, statusOf, updatedOf, visibleSessions } from "./sessions";
 import type { HiddenMap, ProjectGroup } from "./sessions";
@@ -190,9 +190,20 @@ const openCodeActionRow = (
 export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
   const { services, stores, actions, changed, searchEditor } = deps;
 
-  const rawSessions = services.sessions.List({ server: "*" });
-  const rawTopLevel = (Array.isArray(rawSessions) ? rawSessions : []).filter((session) => session && !session.parentId);
+  const archivedKeys = new Set(stringList(stores.archivedSessions.Get()));
+  const listedSessions = services.sessions.List({ server: "*" });
+  const rawSessions = (Array.isArray(listedSessions) ? listedSessions : []).filter(
+    (session) => session && !archivedKeys.has(sessionKeyOf(session)),
+  );
+  const rawTopLevel = rawSessions.filter((session) => !session.parentId);
   if (rawTopLevel.length === 0) return null;
+  let draftTabs: TabInfo[] = [];
+  try {
+    const listed = services.tabs && typeof services.tabs.List === "function" ? services.tabs.List() : [];
+    if (Array.isArray(listed)) draftTabs = listed.filter((tab) => tab && tab.kind === "draft");
+  } catch {
+    draftTabs = [];
+  }
 
   const hiddenMap = plainObject(stores.hidden.Get()) as HiddenMap;
   const showManagedSessions = stores.showManagedSessions.Get() === true;
@@ -248,6 +259,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
     stores.searchProject.Version(),
     stores.collapsedSections.Version(),
     stores.showManagedSessions.Version(),
+    stores.archivedSessions.Version(),
   ].join(":");
   const infos = projectInfos(services.server, all, baseVersion);
 
@@ -561,6 +573,21 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
           (isRouted ? ", open" : "");
 
         const quickActions: UiNode[] = [];
+        if (archived) {
+          quickActions.push(
+            ui.iconButton({
+              key: "quick-restore:" + session.id,
+              icon: "arrow-undo-down",
+              variant: "ghost-muted",
+              size: "small",
+              label: "Restore " + title + " from archive",
+              help: "Restore from archive",
+              onPress: view.Handler(() => {
+                actions.restoreSession(session);
+              }),
+            }),
+          );
+        }
         if (rowActions.includes("pin")) {
           const quickPin: UiIconButtonProps = {
             key: "quick-pin:" + session.id,
@@ -641,7 +668,7 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
                 press: "surface-press",
                 selected: isRouted,
                 onContextMenu: view.Handler((event) => {
-                  void actions.openSessionMenu(session, event);
+                  void actions.openSessionMenu(session, event, archived);
                 }),
                 onPress: view.Handler(() => actions.openSession(session)),
               },
@@ -701,6 +728,70 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
                   hoverActions,
                 )
               : null,
+          ]),
+        );
+      };
+
+      const buildDraftRow = (tab: TabInfo): UiNode => {
+        const title = String(tab.title || "").trim() || "New session";
+        const selected = tab.active === true;
+        return ui.row(
+          {
+            key: "draft:" + tab.id,
+            w: "full",
+            h: 28,
+            pl: 0,
+            pr: 0,
+            gap: 4,
+            align: "center",
+            radius: 6,
+            hoverGroup: true,
+            hover: "surface-hover",
+            hoverTransition: "instant",
+          },
+          present([
+            ui.frame(
+              {
+                key: "main",
+                direction: "row",
+                role: "button",
+                label: title + ", draft",
+                grow: 1,
+                minW: 0,
+                h: 28,
+                pl: 8,
+                pr: 8,
+                gap: 6,
+                align: "center",
+                radius: 6,
+                press: "surface-press",
+                selected,
+                onPress: view.Handler(() => actions.focusDraftTab(tab.id)),
+              },
+              present([
+                ui.box({ key: "guide", w: 1, h: 28, fill: "border-weak", shrink: false, ml: 8 }),
+                ui.box({ key: "dot", w: 6, h: 6, radius: 3, fill: DOT_FILL.idle, shrink: false }),
+                ui.text(title, {
+                  key: "title",
+                  size: 13,
+                  color: selected ? "text-strong" : "text-base",
+                  grow: 1,
+                  minW: 0,
+                  noWrap: true,
+                  truncate: true,
+                }),
+                ui.text("Draft", { key: "draft", size: 10, color: "text-faint", noWrap: true }),
+              ]),
+            ),
+            ui.iconButton({
+              key: "draft-close:" + tab.id,
+              icon: "close",
+              variant: "ghost-muted",
+              size: "small",
+              label: "Close new session draft in " + group.name,
+              help: "Close draft",
+              onPress: view.Handler(() => actions.closeDraftTab(tab.id)),
+            }),
           ]),
         );
       };
@@ -814,6 +905,12 @@ export function renderSidebar(view: View, deps: RenderDeps): UiNode | null {
             );
           }
         } else {
+          const groupDirectory = normalizeDirectory(group.directory);
+          for (const tab of draftTabs) {
+            const tabDirectory = normalizeDirectory(tab.directory);
+            if ((tab.server || "local") !== group.server || tabDirectory.length === 0 || tabDirectory !== groupDirectory) continue;
+            children.push(buildDraftRow(tab));
+          }
           const visible = full || sessionLimit == null ? group.sessions : group.sessions.slice(0, sessionLimit);
           const pinOf = (session: Session): boolean => pinnedSessionKeys.includes(sessionKeyOf(session));
           const visiblePinned = visible.filter(pinOf);

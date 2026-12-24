@@ -13,7 +13,7 @@ The installed runtime copy is `~/.config/opencode/plugins/project-sidebar/`; it 
 - `src/view.ts` — UI tree for Projects header, project/session rows, hover overlays, drag/drop zones, sections, optional OpenCode action rows.
 - `src/actions.ts` — imperative actions, host command wrappers and store mutations; `src/menus.ts` — pure menu builders; `src/settings.ts` — compact tabbed settings modal (Updates + About cards) and stacked settings page; `src/update.ts` — GitHub commit check, archive download, validation, and Unix/Windows install scripts.
 - `src/projects.ts`, `src/sessions.ts`, `src/progress.ts` — domain logic; `src/constants.ts`, `src/format.ts`, `src/state.ts` — constants, helpers, services/stores.
-- `plugin.toml` — manifest: id `project-sidebar`, version `1.1.0`, contract `1.22`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, 26 stores.
+- `plugin.toml` — manifest: id `project-sidebar`, version `1.2.0`, contract `1.22`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, 26 stores.
 - `tests/plugin-actions.test.mjs` — Bun mock-host harness; `icons/pin.svg`, `icons/sessions-stack.svg` — plugin icons.
 
 ## Commands
@@ -32,7 +32,7 @@ At the start of the first work session each day (and after any OpenCode Desktop 
 
 ## Rules
 
-- Keep plugin `version = "1.1.0"` unless the user explicitly asks to bump the version.
+- Keep plugin `version = "1.2.0"` unless the user explicitly asks to bump the version.
 - Keep manifest `contract = "1.22"` unless the update check shows why it must change; preserve runtime compatibility for contract 1.21 hosts (`plugin.contract` gate and `AddCommand`/`AddMenuItem` feature checks).
 - Never commit or push without explicit user approval; never use destructive git operations.
 - Never commit `node_modules/`, `.DS_Store`, `.agent/plugin-update-check.json`, secrets, or personal machine paths/identifiers.

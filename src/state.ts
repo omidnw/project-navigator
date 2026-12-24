@@ -63,6 +63,7 @@ export function createStores(ctx: WindowContext) {
     collapsedSections: Store.Value<string[]>("collapsed-sections", []),
     showManagedSessions: Store.Value<boolean>("show-managed-sessions", false),
     searchProject: Store.Memory<string>("search-project", ""),
+    archivedSessions: Store.Memory<string[]>("archived-sessions", []),
   };
 }
 

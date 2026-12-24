@@ -2,6 +2,19 @@
 
 All notable changes to **Project sidebar** are documented in this file.
 
+## [1.2.0] - 2026-12-24
+
+### Added
+
+- **Archive and restore:** session context menus offer **Archive** (`PATCH /api/session/{id}` with
+  `{ archived: true }`), which hides the row from normal project rows while keeping it searchable.
+  Archived search results keep their **Archived** marker, add a hover restore button, and offer
+  **Restore from archive** (`{ archived: false }`) so archived sessions remain recoverable from
+  project search. Server `session.archived` / `session.unarchived` events sync the same filter.
+- **New-session draft rows:** clicking **New session** on a project expands the project and shows
+  its unstarted host draft tab as a **Draft** row under that project. Clicking the row focuses the
+  draft, and closing it calls `Tabs.Close` without creating a session.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added
@@ -47,4 +60,5 @@ All notable changes to **Project sidebar** are documented in this file.
   sorting, limits, context menus, compact settings modal/page, scroll modes, OpenCode action rows,
   and GitHub update checks.
 
+[1.2.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.1.0]: https://github.com/omidnw/project-navigator/commits/main

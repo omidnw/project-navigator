@@ -1,6 +1,6 @@
 import { test, mock } from "bun:test";
 
-const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], dialogs: [], commandsRun: [], external: [], http: [], processes: [], dataWrites: [] };
+const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], tabFocus: [], dialogs: [], commandsRun: [], external: [], http: [], processes: [], dataWrites: [] };
 let nextPick = null, nextPrompt = null, nextConfirm = false;
 let nextRequestJson = null;
 let nextHttp = async () => ({ ok: false, status: 0, text: "", error: "offline" });
@@ -8,6 +8,7 @@ let nextProcess = async () => ({ ok: true, code: 0, stdout: "", stderr: "" });
 let routeKind = "session";
 let parentBounds = null;
 let menuSpec = null;
+const serverEventHandlers = {};
 const state = {};
 
 const ui = {
@@ -39,6 +40,7 @@ const sessions = [
   { id: "s2", serverId: "local", projectId: "p1", directory: "/w/alpha", title: "Second", status: "busy", updated: 2000, messagesVersion: 1 },
   { id: "s3", serverId: "local", projectId: "p2", directory: "/w/beta", title: "Beta task", status: "idle", updated: 500, messagesVersion: 0 },
 ];
+const draftTabs = [];
 globalThis.task = { delay() {} };
 
 let slot = null;
@@ -76,8 +78,13 @@ const ctx = {
     if (name === "Tabs") return {
       Changed: { Connect() {} },
       Open: (spec) => { calls.tabOpens.push(spec); return "tab-new"; },
-      List: () => [{ id: "tab1", sessionId: "s1", server: "local" }, { id: "tab2", sessionId: "s3", server: "local" }],
-      Close: (id) => { calls.tabCloses.push(id); },
+      List: () => [{ id: "tab1", sessionId: "s1", server: "local" }, { id: "tab2", sessionId: "s3", server: "local" }, ...draftTabs],
+      Focus: (id) => { calls.tabFocus.push(id); },
+      Close: (id) => {
+        calls.tabCloses.push(id);
+        const index = draftTabs.findIndex((tab) => tab.id === id);
+        if (index >= 0) draftTabs.splice(index, 1);
+      },
     };
     if (name === "Store") {
       const makeStore = (k, d) => {
@@ -99,6 +106,7 @@ const ctx = {
     if (name === "Server") return {
       EncodeUri: (t) => encodeURIComponent(t),
       Resource: () => ({ generation: 1, json: [] }),
+      OnEvent: (prefix) => ({ Connect: (cb) => { (serverEventHandlers[prefix] ||= []).push(cb); return { Disconnect() {} }; } }),
       RequestAsync: async (method, path, body, options) => {
         calls.requests.push({ method, path, body, options });
         return nextRequestJson || { ok: true, status: 200, json: { data: { info: { title: "Fix bug" }, messages: [] } } };
@@ -285,11 +293,11 @@ const wait = () => new Promise((resolve) => setTimeout(resolve, 0));
 const fire = async (handler, event) => { const result = handler(event); if (result && typeof result.then === "function") await result; await wait(); await wait(); };
 const openSessionMenu = async () => { nextPick = null; await fire(sessionHandler, { x: 100, y: 150 }); return menuSpec; };
 let m = await openSessionMenu();
-check("session menu titles", JSON.stringify(m.items.map((i) => i.title || i.kind)) === JSON.stringify(["Rename", "Copy", "Export…", "separator", "Pin", "Mute", "Hide", "separator", "Delete…"]), m.items.map((i) => i.title || i.kind));
+check("session menu titles", JSON.stringify(m.items.map((i) => i.title || i.kind)) === JSON.stringify(["Rename", "Copy", "Export…", "separator", "Pin", "Mute", "Hide", "Archive", "separator", "Delete…"]), m.items.map((i) => i.title || i.kind));
 check("session menu coords", m.x === 100 && m.y === 150, m);
 check("copy submenu", JSON.stringify(m.items[1].children.map((i) => i.title)) === JSON.stringify(["Session ID", "Session title", "Project ID"]), m.items[1]);
 check("hide submenu", JSON.stringify(m.items[6].children.map((i) => i.title)) === JSON.stringify(["For 1 hour", "For 4 hours", "For 1 day", "For 1 week", "Until reply", "Forever"]), m.items[6]);
-check("delete danger", m.items[8].danger === true, m.items[8]);
+check("delete danger", m.items[9].danger === true, m.items[9]);
 
 nextPrompt = "Renamed title"; nextPick = "rename"; await fire(sessionHandler, { x: 100, y: 150 });
 const patch = calls.requests[0];
@@ -297,6 +305,33 @@ check("rename prompt", calls.prompt.initial === "Fix bug" && calls.prompt.title 
 check("rename PATCH", patch && patch.method === "PATCH" && patch.path === "/api/session/s1" && JSON.stringify(patch.body) === JSON.stringify({ title: "Renamed title" }) && patch.options.server === "local", patch);
 for (const pick of ["copy:id", "copy:title", "copy:project"]) { nextPick = pick; await fire(sessionHandler, { x: 100, y: 150 }); }
 check("copy actions", JSON.stringify(calls.copies) === JSON.stringify(["s1", "Fix bug", "p1"]), calls.copies);
+
+nextPick = "archive"; await fire(sessionHandler, { x: 100, y: 150 });
+const archiveReq = calls.requests[calls.requests.length - 1];
+check("archive PATCH", archiveReq.method === "PATCH" && archiveReq.path === "/api/session/s1" && JSON.stringify(archiveReq.body) === JSON.stringify({ archived: true }) && archiveReq.options.server === "local", archiveReq);
+check("archive success toast", calls.toasts.some((t) => t[0] === "success" && t[1] === "Session archived"), calls.toasts);
+nextRequestJson = { ok: false, status: 500, error: "archive denied" };
+nextPick = "archive"; await fire(sessionHandler, { x: 100, y: 150 });
+check("archive failure toast", calls.toasts.some((t) => t[0] === "error" && t[1] === "Archive failed" && t[2] === "archive denied"), calls.toasts.slice(-2));
+nextRequestJson = null;
+tree = render();
+check("archived session hides from the project list", !sessionFrame(tree, "s1") && !!sessionFrame(tree, "s2"));
+for (const cb of serverEventHandlers["session.archived"] || []) cb({ type: "session.archived", serverId: "local", data: { sessionID: "s2" } });
+tree = render();
+check(
+  "server archive events hide sessions archived outside the plugin menu",
+  JSON.stringify(state["archived-sessions"]) === JSON.stringify(["local::s1", "local::s2"]) && !sessionFrame(tree, "s1") && !sessionFrame(tree, "s2"),
+  state["archived-sessions"],
+);
+for (const cb of serverEventHandlers["session.unarchived"] || []) cb({ type: "session.unarchived", serverId: "local", data: { sessionID: "s2" } });
+tree = render();
+check(
+  "server unarchive events show restored sessions again",
+  JSON.stringify(state["archived-sessions"]) === JSON.stringify(["local::s1"]) && !!sessionFrame(tree, "s2") && !sessionFrame(tree, "s1"),
+  state["archived-sessions"],
+);
+state["archived-sessions"] = [];
+render();
 
 nextPick = "export"; await fire(sessionHandler, { x: 100, y: 150 });
 const expReq = calls.requests[calls.requests.length - 1];
@@ -354,6 +389,7 @@ nextPick = null; await fire(projectHandler, { x: 120, y: 160 });
 const ptitles = menuSpec.items.map((i) => i.title || i.kind);
 check("project menu titles", JSON.stringify(ptitles) === JSON.stringify(["New session", "Search sessions", "separator", "Pin project", "Expand sessions", "separator", "Copy path", "Copy name", "Copy project ID", "Reveal in Finder"]), ptitles);
 for (const pick of ["copy-path", "copy-name", "copy-id", "reveal", "new-session", "pin"]) { nextPick = pick; await fire(projectHandler, { x: 120, y: 160 }); }
+check("project new session expands the project", (state["expanded-projects"] || []).includes("local::p1"), state["expanded-projects"]);
 state["expanded-projects"] = ["local::p1"];
 nextPick = "toggle"; await fire(projectHandler, { x: 120, y: 160 });
 check("project copy actions", calls.copies.slice(-3).join(",") === "/w/alpha,alpha,p1", calls.copies);
@@ -510,7 +546,7 @@ check("settings dialog tabs switch to About with Updates and About cards", state
   const updatesNodes = nodesIn(updatesList.rows);
   const versionText = updatesNodes.find((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-version")?.content;
   const repoLink = updatesNodes.find((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "https://github.com/omidnw/project-navigator"));
-  check("updates card shows plugin version and repository link", versionText === "Version 1.1.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
+  check("updates card shows plugin version and repository link", versionText === "Version 1.2.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
   const checkButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check");
   const installButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install");
   check("updates card has check and install buttons", !!checkButton && !!installButton && checkButton.props.text === "Check for updates" && installButton.props.text === "Update from GitHub", { check: checkButton && checkButton.props, install: installButton && installButton.props });
@@ -811,7 +847,7 @@ state["sort-mode"] = "running";
 check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
 const pageNode = settingsPages[0].render(view, {});
 const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
-check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.1.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
+check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.2.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
 const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
 const pageControlNodes = nodesIn(pageControls);
 check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 6 && pageControlNodes.filter((c) => c.kind === "switch").length === 5 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
@@ -995,6 +1031,61 @@ tree = render();
 }
 state["pinned-projects"] = [];
 state["pinned-sessions"] = [];
+
+// --- New-session draft rows under projects ---------------------------------------------------
+{
+  state["expanded-projects"] = ["local::p1", "local::p2"];
+  state["search-project"] = "";
+  state["pinned-sessions"] = [];
+  state["pinned-projects"] = [];
+  draftTabs.length = 0;
+  draftTabs.push(
+    { id: "draft-1", kind: "draft", title: "New session", server: "local", directory: "/w/alpha/", active: true },
+    { id: "draft-other", kind: "draft", title: "Beta draft", server: "local", directory: "/w/beta", active: false },
+  );
+  let t = render();
+  const p1Group = walk(t).find((n) => n.kind === "col" && n.props?.key === "group:local::p1");
+  const p2Group = walk(t).find((n) => n.kind === "col" && n.props?.key === "group:local::p2");
+  const p1Keys = p1Group ? p1Group.children.map((n) => n.props?.key) : [];
+  const p2Keys = p2Group ? p2Group.children.map((n) => n.props?.key) : [];
+  const draftRow = walk(t).find((n) => n.kind === "row" && n.props?.key === "draft:draft-1");
+  const draftMain = draftRow && walk(draftRow).find((n) => n.kind === "frame" && n.props?.key === "main");
+  const draftClose = iconButton(t, "draft-close:draft-1");
+  check(
+    "draft rows render under their matching project folder",
+    p1Keys[0] === "project:local::p1" && p1Keys[1] === "draft:draft-1" && p2Keys[0] === "project:local::p2" && p2Keys[1] === "draft:draft-other",
+    { p1Keys, p2Keys },
+  );
+  check(
+    "draft row shows title, Draft marker, focus state and close action",
+    !!draftRow &&
+      !!draftMain &&
+      draftMain.props.label === "New session, draft" &&
+      draftMain.props.selected === true &&
+      walk(draftRow).some((n) => n.kind === "text" && n.props?.key === "draft" && n.content === "Draft") &&
+      !!draftClose &&
+      draftClose.props.icon === "close" &&
+      draftClose.props.label === "Close new session draft in alpha",
+    { main: draftMain && draftMain.props, close: draftClose && draftClose.props },
+  );
+  draftMain.props.onPress();
+  check("clicking a draft row focuses its tab", calls.tabFocus.includes("draft-1"), calls.tabFocus);
+  const sessionsBeforeClose = sessions.length;
+  draftClose.props.onPress();
+  t = render();
+  check(
+    "closing a draft tab removes the row without creating a session",
+    calls.tabCloses.includes("draft-1") &&
+      sessions.length === sessionsBeforeClose &&
+      !walk(t).some((n) => n.props?.key === "draft:draft-1") &&
+      !!walk(t).find((n) => n.props?.key === "draft:draft-other"),
+    { closes: calls.tabCloses, order: sessionOrder(t) },
+  );
+  draftTabs.length = 0;
+  calls.tabCloses.length = 0;
+  state["expanded-projects"] = ["local::p1"];
+  render();
+}
 
 // --- Hide drag handles and pinned session section settings ------------------------------------
 state["expanded-projects"] = ["local::p1"];
@@ -1391,6 +1482,34 @@ check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::
     sessionOrder(searchTree),
   );
 
+  const archivedMain = sessionFrame(searchTree, "old1");
+  const quickRestore = iconButton(searchTree, "quick-restore:old1");
+  check(
+    "archived search row has a hover restore action",
+    !!quickRestore && quickRestore.props.icon === "arrow-undo-down" && quickRestore.props.help === "Restore from archive" && quickRestore.props.label === "Restore Old archived task from archive",
+    quickRestore && quickRestore.props,
+  );
+  nextPick = null; await fire(archivedMain.props.onContextMenu, { x: 100, y: 150 });
+  check(
+    "archived search row menu offers restore from archive",
+    menuSpec.items.some((i) => i.id === "restore" && i.title === "Restore from archive") && !menuSpec.items.some((i) => i.id === "archive"),
+    menuSpec.items,
+  );
+  nextPick = "restore"; await fire(archivedMain.props.onContextMenu, { x: 100, y: 150 });
+  const restoreReq = calls.requests[calls.requests.length - 1];
+  check(
+    "restore PATCH clears archived flag",
+    restoreReq.method === "PATCH" && restoreReq.path === "/api/session/old1" && JSON.stringify(restoreReq.body) === JSON.stringify({ archived: false }) && restoreReq.options.server === "local",
+    restoreReq,
+  );
+  searchTree = render();
+  check(
+    "restored search row clears the archived marker and restore action",
+    !!sessionRow(searchTree, "old1") &&
+      !walk(sessionFrame(searchTree, "old1")).some((n) => n.kind === "text" && n.props?.key === "archived") &&
+      !iconButton(searchTree, "quick-restore:old1"),
+    sessionOrder(searchTree),
+  );
   nextRequestJson = { ok: false, status: 500, error: "boom" };
   setSearchText("zzz");
   await wait();

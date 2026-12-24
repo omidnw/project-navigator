@@ -9,10 +9,10 @@ pinned, and active work bubbles up.
 It is written in TypeScript and loaded directly by OpenCode Desktop (no build step), in
 OpenCode Desktop 2.6.7 (stable, host contract 1.23; manifest contract 1.22) and 0.0.0-dev-1491 (dev, contract 1.22), and runs
 safely where optional desktop services are absent (OpenCode Web and remote servers). Plugin
-version is `1.1.0`. Compatibility with contract 1.21 hosts is kept at runtime: older hosts
+version is `1.2.0`. Compatibility with contract 1.21 hosts is kept at runtime: older hosts
 load a newer minor contract with one warning, commands still register, and the new `session.row`
-host-menu contribution is skipped. It requests `server-write` (Rename and Delete session),
-`workspace-write` (the Save-As dialog for Export), `network` + `process` (checking GitHub and
+host-menu contribution is skipped. It requests `server-write` (Rename, Archive/Restore and Delete
+session), `workspace-write` (the Save-As dialog for Export), `network` + `process` (checking GitHub and
 installing plugin updates), and `windows` (reading the parent window height for the Projects list).
 
 ## Contents
@@ -88,13 +88,22 @@ All screenshots use the headless fixture's fake demo project and session data.
   inline chevrons. OpenCode-managed sessions (such as **Memory maintenance** and `flow:` automation
   rows) are hidden from projects and search by default; **Sessions → Show managed sessions** reveals
   them when needed.
-- **Project search:** the magnifying-glass button on every project row (or **Search sessions** in
-  its context menu) opens an inline, clearable search field under that project. Results combine
-  the sessions already loaded by the app (with live status and the usual pin/hide actions) with
-  older and archived sessions fetched from the connected server (`GET /api/session` filtered by
-  the project folder, including archived sessions), with **Load more** pagination plus automatic
-  loading near the bottom of the scroll area, Escape to close, and an **Archived** marker on
-  archived rows.
+- **New session drafts:** clicking **New session** on a project expands that project and opens a
+  host draft tab in its folder. While the draft is unstarted, it appears as a **Draft** row under
+  the same project; clicking the row focuses the draft tab and its close button closes the tab, so
+  closing an unstarted draft creates no session.
+- **Project search and archive recovery:** the magnifying-glass button on every project row (or
+  **Search sessions** in its context menu) opens an inline, clearable search field under that
+  project. Results combine the sessions already loaded by the app (with live status and the usual
+  pin/hide actions) with older and archived sessions fetched from the connected server
+  (`GET /api/session` filtered by the project folder, including archived sessions), with **Load
+  more** pagination plus automatic loading near the bottom of the scroll area, Escape to close,
+  and an **Archived** marker on archived rows. Session rows offer **Archive** in their context
+  menu, which hides the row from the normal project list while keeping it available in search;
+  archived search results show a hover restore button plus **Restore from archive** in their
+  menu (`PATCH /api/session/{id}` with `{ archived: true | false }`), so archived sessions stay
+  recoverable from search. `session.archived` / `session.unarchived` server events sync this
+  filter for archives made outside the plugin too.
 - **Automatic project merge:** project records that point at the same folder path are merged
   automatically into one project row, combining sessions from all matching project IDs under one
   name, icon, pin state, and search scope. Existing pin/expand/Show-more entries for a merged
@@ -108,7 +117,7 @@ All screenshots use the headless fixture's fake demo project and session data.
   numbers, drag handles, section headings, project status style, and OpenCode action rows.
 - **Commands and native menus:** palette commands with keybinds plus contract-1.22 `session.row`
   Pin/Unpin and Mute/Unmute contributions; plugin rows keep full right-click menus for Rename,
-  Copy, Export, Pin, Mute, Hide, and Delete.
+  Copy, Export, Pin, Mute, Hide, Archive / Restore from archive, and Delete.
 - **OpenCode actions:** optionally render New session, Home, Search sessions, and Automations rows
   inside, below, or above Projects.
 - **Projects scroll:** choose **Whole section** (default, window-bound global scroll with no
@@ -136,7 +145,7 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 
 | File | Purpose |
 | --- | --- |
-| `plugin.toml` | Manifest: id `project-sidebar`, version `1.1.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, twenty-six stores. |
+| `plugin.toml` | Manifest: id `project-sidebar`, version `1.2.0`, contract `1.22`, `entry = "src/index.ts"`, capabilities `server-write` + `workspace-write` + `network` + `process` + `windows`, twenty-six stores. |
 | `src/index.ts` | Entry: gets services/stores, connects session/tab/route signals and the minute tick, creates actions, registers native contributions and settings, attaches the slot at `sidebar.section` or `sidebar.footer` from the placement setting. |
 | `src/contributions.ts` | Host contract check, two palette commands with keybinds, and the four contract-1.22 `session.row` Pin/Unpin and Mute/Unmute menu contributions. |
 | `src/state.ts` | Typed service getters (`createServices`, including `Commands`, with `optionalService` for host services unavailable on Web), the twenty-six persisted stores (`createStores`, including `project-scroll`, `update-state`, `collapsed-sections`, and `show-managed-sessions`), and the ephemeral `search-project` memory store. |
@@ -148,14 +157,14 @@ The plugin entry is `src/index.ts` (set via `entry` in `plugin.toml`). OpenCode 
 | `src/progress.ts` | In-memory `running → finished` transition tracker: marks finished unread/unopened sessions, stores the finished-error flag, clears them when routed or opened. |
 | `src/projects.ts` | Project API types, OpenCode's `ProjectIcon::source` precedence, color hashing, `GET /api/project` reads. |
 | `src/menus.ts` | Pure menu builders for the List options menu, and session, project and header right-click menus. |
-| `src/actions.ts` | Imperative actions: menu opening, new-session draft tabs, session progress sync/open-read clearing, Rename/Export/Delete requests, Copy/Reveal, pin/mute/hide/show-all (projects and sessions), project session search with server pagination, and store toggles. |
-| `src/view.ts` | UI composition of the Projects header, project and session rows with nested guide rail, collapsible Pinned/Projects and Pinned/Sessions headers, inline project search field/results with archived markers and scroll loading, finished-unread indicators before project names, status colors, hover action overlays (New session, Search, Pin, drag grips), project/session Show N more and session Show less buttons, limits and list sections. |
+| `src/actions.ts` | Imperative actions: menu opening, new-session draft tab expansion/focus/close, session progress sync/open-read clearing, Rename/Export/Archive/Delete requests, Copy/Reveal, pin/mute/hide/show-all (projects and sessions), project session search with server pagination, and store toggles. |
+| `src/view.ts` | UI composition of the Projects header, project and session rows with nested guide rail, new-session draft rows under their project folder with close action, collapsible Pinned/Projects and Pinned/Sessions headers, inline project search field/results with archived markers, restore action and scroll loading, finished-unread indicators before project names, status colors, hover action overlays (New session, Search, Pin, restore, drag grips), project/session Show N more and session Show less buttons, limits and list sections. |
 | `icons/pin.svg`, `icons/sessions-stack.svg` | Plugin icons: the pushpin (`pin` is not built in) and the Home/sessions-stack glyph matching OpenCode's sidebar action. |
 | `package.json`, `tsconfig.json` | Development setup: `@opencode/plugin` ships the GUI contract types and `gui-experimental/tsconfig.json`; `bun run typecheck` and `bun test` run the checks. |
-| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (280 checks) covering menus, settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, duplicate-path project merging and alias state, managed-session filtering and settings toggle, project session search/pagination/infinite scroll, collapsible headers and guide rail, Web-safe optional services and updater guard, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, one-shot Show-more scroll, and legacy contract handling. |
+| `tests/plugin-actions.test.mjs` | Self-contained Bun mock-host harness (295 checks) covering menus, Archive/Archive failure/Restore requests, hiding archived sessions from project rows, server archive/unarchive events, new-session draft rows (focus, close without creating a session, project scoping), settings tabs, About links, icon/link/filename security guards, GitHub update check/install/error flows, limits, drag/drop, progress dots, duplicate-path project merging and alias state, managed-session filtering and settings toggle, project session search/pagination/infinite scroll, collapsible headers and guide rail, Web-safe optional services and updater guard, commands, native `session.row` items, OpenCode action rows, scroll-mode/DPI-scale bounds, one-shot Show-more scroll, and legacy contract handling. |
 | `docs/screenshots/` | README screenshots captured from the headless fixture with fake demo data (overview, hover actions, pinned sections, drag reorder, list options, OpenCode actions, and compact settings tabs: Projects, Sessions, About). |
 | `docs/REFERENCE.md` | Detailed behavior, settings, gestures, and the full verification history moved out of the README. |
-| `CHANGELOG.md` | Release history and highlights, including the 1.1.0 search, merge, managed-session, and Web/remote changes. |
+| `CHANGELOG.md` | Release history and highlights, including the 1.2.0 archive/draft additions and the 1.1.0 search, merge, managed-session, and Web/remote changes. |
 | `.agents/skills/plugin-update-check/SKILL.md`, `AGENTS.md` | Daily OpenCode/SDK update check procedure and repository working rules. |
 | `.gitignore` | Excludes `node_modules/`, `.DS_Store`, and the local update-check baseline. |
 
@@ -194,7 +203,7 @@ To try the workspace copy for one launch without installing:
 ### Update from GitHub
 
 Open **Project sidebar settings → About** (or the **Updates** card on the Project sidebar settings
-page). The card shows version `1.1.0` and links to
+page). The card shows version `1.2.0` and links to
 [omidnw/project-navigator](https://github.com/omidnw/project-navigator):
 
 - **Check for updates** fetches the latest commit on GitHub `main` and compares it with the
@@ -296,9 +305,11 @@ The host API also has no way to replace or hide the built-in sidebar list from a
   host-owned and cannot be hidden through the plugin API. The **OpenCode actions** setting adds
   plugin-rendered rows using the host commands; leave it **Off** if the host rows are enough, and
   expect matching host rows to remain wherever OpenCode itself renders them.
-- Rename and Delete mutate the session through the server API (`server-write`); Export opens the
-  host Save-As dialog (`workspace-write`). On hosts without the optional desktop services, Copy,
-  Reveal and Export report an error toast instead of throwing.
+- Rename, Archive/Restore and Delete mutate the session through the server API (`server-write`);
+  Export opens the host Save-As dialog (`workspace-write`). On hosts without the optional desktop
+  services, Copy, Reveal and Export report an error toast instead of throwing. New-session draft
+  rows read open draft tabs from the window's `Tabs.List()` and match them to a project by server
+  and normalized folder path; closing a draft calls `Tabs.Close` and creates no session.
 - GitHub updates use `network` to read the public repository/archive and `process` to extract and
   replace the installed plugin files. They update the installed config folder, not a
   `--plugin-dir` workspace copy, need a writable plugin folder and `tar` (PowerShell on Windows),
@@ -310,12 +321,14 @@ The host API also has no way to replace or hide the built-in sidebar list from a
 ## Verification
 
 - `bun run typecheck` passes.
-- `bun test` passes **280/280** checks, including contract 1.21 compatibility, security guards,
+- `bun test` passes **295/295** checks, including contract 1.21 compatibility, security guards,
   scroll-mode defaults and DPI-scaled window bounds, one-shot Show-more reveal scroll, mocked
   GitHub check/update/error flows, duplicate-path project merging and alias-key state, managed
   session filtering and the Sessions settings toggle, collapsible section headers and nested guide
-  rail, Web-safe optional services/updater guard, and project session search (server query,
-  archived rows, pagination, infinite scroll, errors, close/Escape).
+  rail, Web-safe optional services/updater guard, project session search (server query,
+  archived rows, pagination, infinite scroll, errors, close/Escape), Archive/Archive failure/
+  Restore requests, hiding archived sessions from project rows plus server archive/unarchive
+  events, and new-session draft rows (project scoping, focus, close without creating a session).
 - Headless checks on OpenCode 2.6.4 stable and Dev cover commands and native menus, compact
   settings tabs, OpenCode action placement, limits, session **Show more** / **Show less**, the
   window-bound Projects section with global scrolling, **Show all** without selection jumps, and
