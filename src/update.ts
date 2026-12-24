@@ -3,7 +3,7 @@
 // the installed plugin folder (`~/.config/opencode/plugins/project-sidebar` or
 // `$OPENCODE_CONFIG_DIR/plugins/project-sidebar`).
 
-export const PLUGIN_VERSION = "1.2.0";
+export const PLUGIN_VERSION = "1.3.0";
 export const PLUGIN_REPO_URL = "https://github.com/omidnw/project-navigator";
 
 const REPO_OWNER = "omidnw";
@@ -72,13 +72,16 @@ const UNIX_INSTALL_SCRIPT = `set -eu
 rm -rf extract staging backup
 mkdir -p extract
 tar -xzf project-sidebar-update.tar.gz -C extract --strip-components=1
-test -f extract/plugin.toml
-test -f extract/src/index.ts
-grep -q '^id = "project-sidebar"' extract/plugin.toml
+test -f extract/plugin.toml || { echo "update archive is missing plugin.toml" >&2; exit 1; }
+test -f extract/src/index.ts || { echo "update archive is missing src/index.ts" >&2; exit 1; }
+test -f extract/server.ts || { echo "update archive is missing server.ts" >&2; exit 1; }
+test -f extract/rpc.ts || { echo "update archive is missing rpc.ts" >&2; exit 1; }
+grep -q '^id = "project-sidebar"' extract/plugin.toml || { echo "update archive has the wrong plugin id" >&2; exit 1; }
 mkdir -p staging
 cp -R extract/src staging/src
 if [ -d extract/icons ]; then cp -R extract/icons staging/icons; fi
-for file in plugin.toml package.json tsconfig.json README.md CHANGELOG.md; do
+if [ -d extract/types ]; then cp -R extract/types staging/types; fi
+for file in plugin.toml package.json tsconfig.json tsconfig.server.json server.ts rpc.ts README.md CHANGELOG.md; do
   if [ -f "extract/$file" ]; then cp "extract/$file" "staging/$file"; fi
 done
 target="\${OPENCODE_CONFIG_DIR:-\$HOME/.config/opencode}/plugins/project-sidebar"
@@ -98,12 +101,13 @@ Remove-Item -Recurse -Force extract, staging, backup -ErrorAction SilentlyContin
 New-Item -ItemType Directory extract | Out-Null
 & tar.exe -xzf project-sidebar-update.tar.gz -C extract --strip-components=1
 if ($LASTEXITCODE -ne 0) { throw 'could not extract update archive' }
-if (-not (Test-Path 'extract\\plugin.toml') -or -not (Test-Path 'extract\\src\\index.ts')) { throw 'update archive is missing plugin files' }
+if (-not (Test-Path 'extract\\plugin.toml') -or -not (Test-Path 'extract\\src\\index.ts') -or -not (Test-Path 'extract\\server.ts') -or -not (Test-Path 'extract\\rpc.ts')) { throw 'update archive is missing plugin files' }
 if (-not (Select-String -Path 'extract\\plugin.toml' -Pattern '^id = "project-sidebar"' -Quiet)) { throw 'update archive has the wrong plugin id' }
 New-Item -ItemType Directory staging | Out-Null
 Copy-Item -Recurse 'extract\\src' 'staging\\src'
 if (Test-Path 'extract\\icons') { Copy-Item -Recurse 'extract\\icons' 'staging\\icons' }
-foreach ($file in 'plugin.toml', 'package.json', 'tsconfig.json', 'README.md', 'CHANGELOG.md') {
+if (Test-Path 'extract\\types') { Copy-Item -Recurse 'extract\\types' 'staging\\types' }
+foreach ($file in 'plugin.toml', 'package.json', 'tsconfig.json', 'tsconfig.server.json', 'server.ts', 'rpc.ts', 'README.md', 'CHANGELOG.md') {
   if (Test-Path "extract\\$file") { Copy-Item "extract\\$file" "staging\\$file" }
 }
 $base = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.config\\opencode' }
@@ -139,7 +143,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
         Accept: "application/vnd.github+json",
         "User-Agent": "project-sidebar",
       },
-      timeout: 20,
+      timeout: 60,
     });
     if (!res || !res.ok) {
       throw new Error((res && (res.error || ("HTTP " + res.status))) || "GitHub did not answer");
@@ -183,7 +187,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
         url: ARCHIVE_BASE + latest.sha,
         headers: { "User-Agent": "project-sidebar" },
         responseType: "bytes",
-        timeout: 90,
+        timeout: 120,
       });
       if (!archive || !archive.ok || !archive.bytes || archive.bytes.length === 0) {
         throw new Error((archive && (archive.error || ("HTTP " + archive.status))) || "GitHub sent an empty archive");

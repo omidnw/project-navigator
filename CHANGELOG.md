@@ -2,10 +2,17 @@
 
 All notable changes to **Project sidebar** are documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-25
 
 ### Added
 
+- **Cross-device sync through OpenCode server RPC:** the plugin is now a hybrid package with a
+  server half (`server.ts`, `rpc.ts`) that stores a portable JSON snapshot in
+  `<config>/project-sidebar-sync.json` on the selected OpenCode server and exposes `getState` /
+  `putState` RPC methods. The new **Sync** settings tab (enable switch, server picker, status,
+  **Sync now**) syncs pins, hidden/muted sessions, expanded/collapsed state, ordering, and settings
+  using portable project folder paths and session IDs, with baseline diff merges and no external
+  cloud service. Single-machine behavior is unchanged while sync is off.
 - **Multi-server project sections:** when projects come from more than one connected server, the
   Projects list renders a collapsible **Server → Projects → Sessions** hierarchy. Server headings
   use the host `Servers` service display name and optional badge with safe fallbacks, show their
@@ -78,6 +85,6 @@ All notable changes to **Project sidebar** are documented in this file.
   sorting, limits, context menus, compact settings modal/page, scroll modes, OpenCode action rows,
   and GitHub update checks.
 
-[Unreleased]: https://github.com/omidnw/project-navigator/commits/main
+[1.3.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.2.0]: https://github.com/omidnw/project-navigator/commits/main
 [1.1.0]: https://github.com/omidnw/project-navigator/commits/main

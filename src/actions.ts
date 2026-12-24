@@ -4,7 +4,7 @@ import { EDITOR_POPOVER_ID, groupByOrDefault, hideActionOrDefault, HIDE_CHOICES,
 import { detectEditors, openEditorFolder, prepareEditorIcons } from "./editors";
 import type { DetectedEditor } from "./editors";
 import { SETTINGS_DIALOG_ID } from "./settings";
-import { plainObject, sanitizeFileName, sessionKey, sessionKeyOf, stringList, toggled } from "./format";
+import { plainObject, removeSessionStateKeys, sanitizeFileName, sessionHasStateKey, sessionKey, sessionKeyOf, sessionStoredKey, stringList, toggled } from "./format";
 import { headerMenuItems, optionsMenuItems, projectMenuItems, sessionMenuItems } from "./menus";
 import { clearSessionProgress, updateSessionProgress } from "./progress";
 import type { SessionProgress, SessionProgressMap } from "./progress";
@@ -45,7 +45,7 @@ export interface Actions {
   toggleProjectListShowAll(): void;
   consumeRevealScroll(): boolean;
   toggleProjectsCollapsed(): void;
-  toggleSectionCollapsed(sectionKey: string): void;
+  toggleSectionCollapsed(sectionKey: string, portableKey?: string): void;
   newSessionProject(group: ProjectGroup): void;
   showAllHidden(): void;
   togglePinSession(session: Session): void;
@@ -346,14 +346,20 @@ export function createActions(deps: ActionsDeps): Actions {
   const forgetSession = (session: Session): void => {
     const key = sessionKeyOf(session);
     const pinnedList = stringList(stores.pinnedSessions.Get());
-    if (pinnedList.includes(key)) stores.pinnedSessions.Set(pinnedList.filter((item) => item !== key));
+    const nextPinned = removeSessionStateKeys(pinnedList, session);
+    if (nextPinned.length !== pinnedList.length) stores.pinnedSessions.Set(nextPinned);
     const mutedList = stringList(stores.mutedSessions.Get());
-    if (mutedList.includes(key)) stores.mutedSessions.Set(mutedList.filter((item) => item !== key));
+    const nextMuted = removeSessionStateKeys(mutedList, session);
+    if (nextMuted.length !== mutedList.length) stores.mutedSessions.Set(nextMuted);
     const hiddenMap = Object.assign({}, plainObject(stores.hidden.Get())) as HiddenMap;
-    if (Object.prototype.hasOwnProperty.call(hiddenMap, key)) {
-      delete hiddenMap[key];
-      stores.hidden.Set(hiddenMap);
+    let hiddenChanged = false;
+    for (const hiddenKey of [session.id, key]) {
+      if (Object.prototype.hasOwnProperty.call(hiddenMap, hiddenKey)) {
+        delete hiddenMap[hiddenKey];
+        hiddenChanged = true;
+      }
     }
+    if (hiddenChanged) stores.hidden.Set(hiddenMap);
   };
 
   const renameSession = async (session: Session): Promise<void> => {
@@ -476,6 +482,7 @@ export function createActions(deps: ActionsDeps): Actions {
   const hideSession = (session: Session, choice: string): void => {
     const key = sessionKeyOf(session);
     const map = Object.assign({}, plainObject(stores.hidden.Get())) as HiddenMap;
+    delete map[session.id];
     if (choice === "forever") {
       map[key] = { forever: true };
     } else if (choice === "reply") {
@@ -489,25 +496,25 @@ export function createActions(deps: ActionsDeps): Actions {
   };
 
   const sessionPinned = (session: Session): boolean =>
-    stringList(stores.pinnedSessions.Get()).includes(sessionKeyOf(session));
+    sessionHasStateKey(stringList(stores.pinnedSessions.Get()), session);
 
   const setSessionPinned = (session: Session, pinned: boolean): void => {
     const key = sessionKeyOf(session);
     const list = stringList(stores.pinnedSessions.Get());
-    const has = list.includes(key);
+    const has = sessionHasStateKey(list, session);
     if (has === pinned) return;
-    stores.pinnedSessions.Set(pinned ? list.concat(key) : list.filter((item) => item !== key));
+    stores.pinnedSessions.Set(pinned ? list.concat(key) : removeSessionStateKeys(list, session));
   };
 
   const sessionMuted = (session: Session): boolean =>
-    stringList(stores.mutedSessions.Get()).includes(sessionKeyOf(session));
+    sessionHasStateKey(stringList(stores.mutedSessions.Get()), session);
 
   const setSessionMuted = (session: Session, muted: boolean): void => {
     const key = sessionKeyOf(session);
     const list = stringList(stores.mutedSessions.Get());
-    const has = list.includes(key);
+    const has = sessionHasStateKey(list, session);
     if (has === muted) return;
-    stores.mutedSessions.Set(muted ? list.concat(key) : list.filter((item) => item !== key));
+    stores.mutedSessions.Set(muted ? list.concat(key) : removeSessionStateKeys(list, session));
   };
 
   const togglePinSession = (session: Session): void => {
@@ -540,19 +547,20 @@ export function createActions(deps: ActionsDeps): Actions {
       if (!item || item.parentId) continue;
       if ((item.serverId || "local") !== server) continue;
       if ((item.projectId || item.directory || "unknown") !== scope) continue;
+      valid.add(item.id);
       valid.add(sessionKeyOf(item));
     }
     return pinnedList.filter((key) => valid.has(key));
   };
 
   const movePinnedSession = (session: Session, delta: number): void => {
-    const key = sessionKeyOf(session);
+    const global = stringList(stores.pinnedSessions.Get());
+    const key = sessionStoredKey(global, session);
     const inProject = pinnedSessionsInProject(session);
     const index = inProject.indexOf(key);
     const target = index + delta;
     if (index < 0 || target < 0 || target >= inProject.length) return;
     const neighbor = inProject[target];
-    const global = stringList(stores.pinnedSessions.Get());
     const at = global.indexOf(key);
     const other = global.indexOf(neighbor);
     if (at < 0 || other < 0) return;
@@ -594,7 +602,7 @@ export function createActions(deps: ActionsDeps): Actions {
   const findSession = (key: string): Session | null => {
     for (const item of services.sessions.List({ server: "*" })) {
       if (!item || item.parentId) continue;
-      if (sessionKeyOf(item) === key) return item;
+      if (item.id === key || sessionKeyOf(item) === key) return item;
     }
     return null;
   };
@@ -753,8 +761,11 @@ export function createActions(deps: ActionsDeps): Actions {
     stores.projectsCollapsed.Set(stores.projectsCollapsed.Get() !== true);
   };
 
-  const toggleSectionCollapsed = (sectionKey: string): void => {
-    stores.collapsedSections.Set(toggleList(stores.collapsedSections.Get(), sectionKey));
+  const toggleSectionCollapsed = (sectionKey: string, portableKey?: string): void => {
+    const keys = stringList(stores.collapsedSections.Get());
+    const aliases = portableKey && portableKey !== sectionKey ? [sectionKey, portableKey] : [sectionKey];
+    const present = aliases.some((key) => keys.includes(key));
+    stores.collapsedSections.Set(present ? keys.filter((item) => !aliases.includes(item)) : keys.concat(sectionKey));
   };
 
   const newSessionProject = (group: ProjectGroup): void => {
@@ -874,11 +885,12 @@ export function createActions(deps: ActionsDeps): Actions {
   const openSessionMenu = (session: Session, event: UiEvent, archived = false): Promise<void> => {
     const key = sessionKeyOf(session);
     const pinnedList = pinnedSessionsInProject(session);
+    const storedPinKey = sessionStoredKey(pinnedList, session);
     const items = sessionMenuItems(session, {
-      pinned: pinnedList.includes(key),
-      pinnedIndex: pinnedList.indexOf(key),
+      pinned: sessionHasStateKey(pinnedList, session),
+      pinnedIndex: pinnedList.indexOf(storedPinKey),
       pinnedCount: pinnedList.length,
-      muted: stringList(stores.mutedSessions.Get()).includes(key),
+      muted: sessionHasStateKey(stringList(stores.mutedSessions.Get()), session),
       hiddenCount: hiddenNow(),
       archived: archived === true,
     });

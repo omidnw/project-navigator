@@ -2,7 +2,7 @@
 
 import { RANK_BUSY, RANK_ERROR, RANK_IDLE, RANK_NEEDS } from "./constants";
 import type { GroupBucket, SessionState, SortMode } from "./constants";
-import { baseName, normalizeDirectory, sessionKey } from "./format";
+import { baseName, normalizeDirectory, portableProjectKey, sessionKey, sessionKeyOf } from "./format";
 
 /** A persisted hidden-session rule. */
 export interface HiddenRule {
@@ -19,6 +19,8 @@ export interface ProjectGroup {
   key: string;
   /** Every merged constituent key; `key` is the stable representative. */
   keys: string[];
+  /** Portable identity across servers: `dir:<normalized directory>`, or `key` when it has no folder. */
+  portableKey: string;
   server: string;
   /** projectId when the sessions belong to a project, else the directory, else "unknown". */
   scope: string;
@@ -95,10 +97,19 @@ export function isHiddenSpec(spec: HiddenRule | undefined, session: Session, now
   return false;
 }
 
+/** Hidden rule for a session, matching either the portable id key or the legacy server-scoped key. */
+export function hiddenSpecFor(hidden: HiddenMap, session: Pick<Session, "serverId" | "id">): HiddenRule | undefined {
+  if (!hidden || typeof hidden !== "object") return undefined;
+  if (Object.prototype.hasOwnProperty.call(hidden, session.id)) return hidden[session.id];
+  const legacy = sessionKey(session.serverId, session.id);
+  if (Object.prototype.hasOwnProperty.call(hidden, legacy)) return hidden[legacy];
+  return undefined;
+}
+
 /** Sessions left visible after applying the hidden-session rules. */
 export function visibleSessions(sessions: Session[], hidden: HiddenMap, now: number): Session[] {
   if (!Array.isArray(sessions)) return [];
-  return sessions.filter((session) => !isHiddenSpec(hidden[sessionKey(session.serverId, session.id)], session, now));
+  return sessions.filter((session) => !isHiddenSpec(hiddenSpecFor(hidden, session), session, now));
 }
 
 /** How many top-level sessions are currently hidden. */
@@ -107,7 +118,7 @@ export function hiddenCount(sessions: Session[], hidden: HiddenMap, now: number)
   let count = 0;
   for (const session of sessions) {
     if (!session || session.parentId) continue;
-    if (isHiddenSpec(hidden[sessionKey(session.serverId, session.id)], session, now)) count += 1;
+    if (isHiddenSpec(hiddenSpecFor(hidden, session), session, now)) count += 1;
   }
   return count;
 }
@@ -135,6 +146,7 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
       group = {
         key,
         keys: [key],
+        portableKey: "",
         server,
         scope,
         projectId: typeof session.projectId === "string" ? session.projectId : "",
@@ -187,6 +199,7 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
     const group: ProjectGroup = {
       key: primary.key,
       keys: bucket.map((item) => item.key),
+      portableKey: portableProjectKey(directory) || primary.key,
       server: primary.server,
       scope: primary.scope,
       projectId: primary.projectId,
@@ -203,10 +216,15 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
     };
     const server = group.server;
     const keyOf = (session: Session) => sessionKey(session.serverId || server, session.id);
-    const rankIn = (session: Session) => (muted.has(keyOf(session)) ? RANK_IDLE : rankOf(session));
+    const mutedOf = (session: Session) => muted.has(session.id) || muted.has(keyOf(session));
+    const pinOf = (session: Session) => {
+      const direct = pinOrder.get(session.id);
+      return direct != null ? direct : pinOrder.get(keyOf(session));
+    };
+    const rankIn = (session: Session) => (mutedOf(session) ? RANK_IDLE : rankOf(session));
     group.sessions.sort((a, b) => {
-      const pinA = pinOrder.get(keyOf(a));
-      const pinB = pinOrder.get(keyOf(b));
+      const pinA = pinOf(a);
+      const pinB = pinOf(b);
       if (pinA != null || pinB != null) {
         if (pinA != null && pinB != null) return pinA - pinB;
         return pinA != null ? -1 : 1;
@@ -218,7 +236,7 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
       );
     });
     group.name = baseName(group.directory);
-    const active = group.sessions.filter((session) => !muted.has(keyOf(session)));
+    const active = group.sessions.filter((session) => !mutedOf(session));
     group.needs = active.filter(isNeeds).length;
     group.busy = active.filter(isBusy).length;
     group.errors = active.filter(isError).length;
@@ -228,8 +246,11 @@ export function groupSessions(sessions: Session[], mutedKeys: string[], pinnedKe
   return projects;
 }
 
-const groupKeys = (group: ProjectGroup): string[] =>
-  group.keys && group.keys.length > 0 ? group.keys : [group.key];
+const groupKeys = (group: ProjectGroup): string[] => {
+  const base = group.keys && group.keys.length > 0 ? group.keys : [group.key];
+  const portable = typeof group.portableKey === "string" ? group.portableKey : "";
+  return portable && !base.includes(portable) ? base.concat(portable) : base;
+};
 
 /** Whether any merged key of a project appears in a stored key list. */
 export function groupHasKey(group: ProjectGroup, keys: string[]): boolean {

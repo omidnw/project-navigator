@@ -1,9 +1,10 @@
 import { test, mock } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 
-const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], tabFocus: [], dialogs: [], commandsRun: [], external: [], http: [], processes: [], dataWrites: [], popovers: [], popoverClosed: 0 };
+const calls = { requests: [], copies: [], reveals: [], toasts: [], saves: [], tabOpens: [], tabCloses: [], tabFocus: [], dialogs: [], commandsRun: [], external: [], http: [], processes: [], dataWrites: [], popovers: [], rpc: [], popoverClosed: 0 };
 let nextPick = null, nextPrompt = null, nextConfirm = false;
 let nextRequestJson = null;
+let nextRpc = null;
 let nextHttp = async () => ({ ok: false, status: 0, text: "", error: "offline" });
 const DETECTED_EDITORS_OUTPUT = "vscode\tlocation\t/Applications/Visual Studio Code.app\ncursor\tlocation\t/Applications/Cursor.app\n";
 let nextProcess = async () => ({ ok: true, code: 0, stdout: DETECTED_EDITORS_OUTPUT, stderr: "" });
@@ -115,6 +116,11 @@ const ctx = {
       RequestAsync: async (method, path, body, options) => {
         calls.requests.push({ method, path, body, options });
         return nextRequestJson || { ok: true, status: 200, json: { data: { info: { title: "Fix bug" }, messages: [] } } };
+      },
+      RpcAsync: async (rpcId, method, input, options) => {
+        calls.rpc.push({ rpcId, method, input, options });
+        if (typeof nextRpc === "function") return await nextRpc(rpcId, method, input, options);
+        return { ok: true, status: 200, json: { version: 1, revision: 0, stores: {} } };
       },
     };
     if (name === "Servers") return {
@@ -879,19 +885,49 @@ const renderDialogTab = (tab) => {
   return node;
 };
 const dialogControls = () =>
-  ["projects", "sessions", "about"]
+  ["projects", "sessions", "about", "sync"]
     .map((tab) => renderDialogTab(tab))
     .flatMap((node) => walk(node).filter((n) => n.kind === "settingsList").flatMap((list) => list.rows.map((row) => row.control)))
     .filter(Boolean);
 let settingsDialogNode = dialogSpec.render(view, {});
 const dialogTabNode = walk(settingsDialogNode).find((n) => n.kind === "tabs");
 const dialogLists = walk(settingsDialogNode).filter((n) => n.kind === "settingsList");
-check("settings dialog has Projects, Sessions and About tabs", walk(settingsDialogNode).some((n) => n.kind === "dialogHeader") && !!dialogTabNode && JSON.stringify(dialogTabNode.props.items.map((i) => [i.id, i.label, i.icon])) === JSON.stringify([["projects", "Projects", "folder"], ["sessions", "Sessions", "speech-bubble"], ["about", "About", "info"]]) && dialogTabNode.props.value === "projects" && dialogTabNode.props.variant === "pill" && dialogTabNode.props.size === "small" && dialogLists.length === 1 && dialogLists[0].props.key === "project-sidebar-settings-projects" && dialogLists[0].rows.length === 7, { tabs: dialogTabNode && dialogTabNode.props, lists: dialogLists.map((l) => [l.props.key, l.props.title, l.rows.length]) });
+check("settings dialog has Projects, Sessions, Sync and About tabs", walk(settingsDialogNode).some((n) => n.kind === "dialogHeader") && !!dialogTabNode && JSON.stringify(dialogTabNode.props.items.map((i) => [i.id, i.label, i.icon])) === JSON.stringify([["projects", "Projects", "folder"], ["sessions", "Sessions", "speech-bubble"], ["sync", "Sync", "sliders"], ["about", "About", "info"]]) && dialogTabNode.props.value === "projects" && dialogTabNode.props.variant === "pill" && dialogTabNode.props.size === "small" && dialogLists.length === 1 && dialogLists[0].props.key === "project-sidebar-settings-projects" && dialogLists[0].rows.length === 7, { tabs: dialogTabNode && dialogTabNode.props, lists: dialogLists.map((l) => [l.props.key, l.props.title, l.rows.length]) });
 dialogTabNode.props.onChange({ value: "sessions" });
 const sessionsTabNode = dialogSpec.render(view, {});
 const sessionsTabTabs = walk(sessionsTabNode).find((n) => n.kind === "tabs");
 const sessionsTabLists = walk(sessionsTabNode).filter((n) => n.kind === "settingsList");
 check("settings dialog tabs switch to Sessions", state["settings-tab"] === "sessions" && sessionsTabTabs.props.value === "sessions" && sessionsTabLists.length === 1 && sessionsTabLists[0].props.key === "project-sidebar-settings-sessions" && sessionsTabLists[0].rows.length === 4, { state: state["settings-tab"], tabs: sessionsTabTabs.props.value, lists: sessionsTabLists.map((l) => [l.props.key, l.rows.length]) });
+sessionsTabTabs.props.onChange({ value: "sync" });
+const syncTabNode = dialogSpec.render(view, {});
+const syncTabTabs = walk(syncTabNode).find((n) => n.kind === "tabs");
+const syncTabLists = walk(syncTabNode).filter((n) => n.kind === "settingsList");
+const syncTabControls = syncTabLists[0].rows.map((row) => row.control).filter(Boolean);
+const syncTabNodes = nodesIn(syncTabControls);
+const syncServerSelect = selectIn(syncTabControls.find((c) => c && c.props?.key === "project-sidebar-dialog-sync-server-control"));
+check(
+  "settings Sync tab shows enable, server picker, status and Sync now",
+  state["settings-tab"] === "sync" &&
+    syncTabTabs.props.value === "sync" &&
+    syncTabLists.length === 1 &&
+    syncTabLists[0].props.key === "project-sidebar-settings-sync" &&
+    syncTabLists[0].rows.length === 3 &&
+    !!syncServerSelect &&
+    syncServerSelect.props.options.some((option) => option.value === "local") &&
+    syncTabNodes.some((n) => n.kind === "switch" && n.props?.key === "project-sidebar-dialog-sync-enabled-control") &&
+    syncTabNodes.some((n) => n.kind === "button" && n.props?.key === "project-sidebar-dialog-sync-now" && n.props.disabled === true),
+  { state: state["settings-tab"], rows: syncTabLists[0] && syncTabLists[0].rows.length, options: syncServerSelect && syncServerSelect.props.options },
+);
+state["sync-enabled"] = true;
+state["sync-server"] = "local";
+const syncNowNode = dialogSpec.render(view, {});
+const syncNowList = walk(syncNowNode).find((n) => n.kind === "settingsList");
+const syncNowControls = syncNowList ? syncNowList.rows.map((row) => row.control).filter(Boolean) : [];
+const syncNowButton = nodesIn(syncNowControls).find((n) => n.kind === "button" && n.props?.key === "project-sidebar-dialog-sync-now");
+check("settings Sync now enables once sync has a server", !!syncNowButton && syncNowButton.props.disabled === false, syncNowButton && syncNowButton.props);
+state["sync-enabled"] = false;
+state["sync-server"] = "";
+delete state["sync-status"];
 sessionsTabTabs.props.onChange({ value: "about" });
 const aboutTabNode = dialogSpec.render(view, {});
 const aboutTabTabs = walk(aboutTabNode).find((n) => n.kind === "tabs");
@@ -921,7 +957,7 @@ check("settings dialog tabs switch to About with Updates and About cards", state
   const updatesNodes = nodesIn(updatesList.rows);
   const versionText = updatesNodes.find((n) => n.kind === "text" && n.props?.key === "project-sidebar-settings-updates-version")?.content;
   const repoLink = updatesNodes.find((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "https://github.com/omidnw/project-navigator"));
-  check("updates card shows plugin version and repository link", versionText === "Version 1.2.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
+  check("updates card shows plugin version and repository link", versionText === "Version 1.3.0" && !!repoLink, { versionText, repoLink: repoLink && repoLink.props });
   const checkButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-check");
   const installButton = updatesNodes.find((n) => n.kind === "button" && n.props?.key === "project-sidebar-settings-updates-install");
   check("updates card has check and install buttons", !!checkButton && !!installButton && checkButton.props.text === "Check for updates" && installButton.props.text === "Update from GitHub", { check: checkButton && checkButton.props, install: installButton && installButton.props });
@@ -964,11 +1000,11 @@ check("settings dialog tabs return to Projects", state["settings-tab"] === "proj
   const legacyNode = dialogSpec.render(view, {});
   ui.tabs = savedTabs;
   const legacyLists = walk(legacyNode).filter((n) => n.kind === "settingsList");
-  check("settings modal falls back to stacked cards without ui.tabs", legacyLists.length === 4 && legacyLists.map((l) => l.props.title).join(",") === "Projects,Sessions,Updates,About", legacyLists.map((l) => [l.props.title, l.rows.length]));
+  check("settings modal falls back to stacked cards without ui.tabs", legacyLists.length === 5 && legacyLists.map((l) => l.props.title).join(",") === "Projects,Sessions,Sync,Updates,About", legacyLists.map((l) => [l.props.title, l.rows.length]));
 }
 const dialogControlNodes = nodesIn(dialogControls());
 const dialogScrollSelect = dialogControlNodes.find((c) => c.kind === "select" && c.props?.key === "project-sidebar-dialog-project-scroll-control");
-check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 6 && dialogControlNodes.filter((c) => c.kind === "switch").length === 5 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
+check("settings dialog controls are selects, switches and custom buttons", dialogControlNodes.filter((c) => c.kind === "select").length === 7 && dialogControlNodes.filter((c) => c.kind === "switch").length === 6 && dialogControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2 && dialogScrollSelect?.props?.value === "window" && JSON.stringify(dialogScrollSelect.props.options.map((o) => o.value)) === JSON.stringify(["window", "list", "full"]), { controls: dialogControlNodes.map((c) => c.kind), scroll: dialogScrollSelect && dialogScrollSelect.props });
 dialogScrollSelect.props.onChange({ value: "full" });
 const dialogScrollFullControl = dialogControls()[6];
 check("full-height scroll mode explains it has no scroll", state["project-scroll"] === "full" && walk(dialogScrollFullControl).some((n) => n.kind === "text" && /Full height has no scroll/.test(n.content || "")), { state: state["project-scroll"], control: walk(dialogScrollFullControl).map((n) => n.content || n.props?.value) });
@@ -1222,13 +1258,13 @@ state["sort-mode"] = "running";
 check("settings page registered", settingsPages.length === 1 && settingsPages[0].id === "project-sidebar" && settingsPages[0].title === "Project sidebar" && settingsPages[0].icon === "sidebar", settingsPages.map((p) => p.id));
 const pageNode = settingsPages[0].render(view, {});
 const pageLists = walk(pageNode).filter((n) => n.kind === "settingsList");
-check("settings page renders Projects, Sessions, Updates and About lists", pageLists.length === 4 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Updates" && pageLists[3].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists.slice(0, 2).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[2].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.2.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
+check("settings page renders Projects, Sessions, Sync, Updates and About lists", pageLists.length === 5 && pageLists[0].props.title === "Projects" && pageLists[1].props.title === "Sessions" && pageLists[2].props.title === "Sync" && pageLists[3].props.title === "Updates" && pageLists[4].props.title === "About" && pageLists[0].rows.length === 7 && pageLists[1].rows.length === 4 && pageLists[2].rows.length === 3 && pageLists.slice(0, 3).every((list) => list.rows.every((row) => row.kind === "settingsRow")) && nodesIn(pageLists[4].rows).some((n) => n.kind === "rich" && n.items.some((i) => i && i.href === "mailto:omidrezakeshtkar@outlook.com")) && nodesIn(pageLists[3].rows).some((n) => n.kind === "text" && n.props?.key === "project-sidebar-page-updates-version" && n.content === "Version 1.3.0"), pageLists.map((list) => [list.props.title, list.rows.length]));
 const pageControls = pageLists.flatMap((list) => list.rows.map((row) => row.control)).filter(Boolean);
 const pageControlNodes = nodesIn(pageControls);
-check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 6 && pageControlNodes.filter((c) => c.kind === "switch").length === 5 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
+check("settings page controls mix selects and switches", pageControlNodes.filter((c) => c.kind === "select").length === 7 && pageControlNodes.filter((c) => c.kind === "switch").length === 6 && pageControlNodes.filter((c) => c.kind === "button" && /-custom$/.test(c.props?.key || "")).length === 2, pageControlNodes.map((c) => c.kind));
 const pagePlacementSelect = selectIn(pageControls[0]);
 check("settings page controls read stores", pagePlacementSelect.props.value === state.placement || pagePlacementSelect.props.value === "header", pagePlacementSelect.props.value);
-check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 11, settingsPages[0].entries);
+check("settings page entries indexed", Array.isArray(settingsPages[0].entries) && settingsPages[0].entries.length === 13, settingsPages[0].entries);
 await selectIn(pageControls[1]).props.onChange({ value: "12" });
 check("settings page control writes store", state["project-limit"] === "12", state["project-limit"]);
 state["project-limit"] = "all";
@@ -2242,6 +2278,311 @@ check("delete clears prefs", !(state["pinned-sessions"] || []).includes("local::
     { keys: serverHeadingKeys(t), projects: projectNames(t) },
   );
   resetListState();
+  render();
+}
+
+// --- Server JSON sync snapshot, portable identities, and sync engine -------------------------
+{
+  const { jsonEqual, normalizeSnapshot, applySyncEntries, normalizeSyncMeta } = await import("../src/sync-state.ts");
+  const { createSyncFileStore, createSyncRpcHandlers, syncFilePath } = await import("../src/server-sync.ts");
+  const { createSync } = await import("../src/sync.ts");
+  const { mkdtempSync, rmSync, readFileSync, writeFileSync } = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+
+  const snap0 = normalizeSnapshot(null);
+  const snapA = applySyncEntries(snap0, "devA", { "pinned-projects": ["dir:/w/alpha"], "hidden-sessions": { s1: { forever: true } } }, 1234);
+  const snapB = applySyncEntries(snapA, "devB", { "sort-mode": "name" }, 2345);
+  check(
+    "sync snapshot normalization and entry application are deterministic",
+    snap0.revision === 0 &&
+      snapA.revision === 1 &&
+      snapA.stores["pinned-projects"].updatedAt === 1234 &&
+      snapA.stores["pinned-projects"].device === "devA" &&
+      snapB.revision === 2 &&
+      snapB.stores["sort-mode"].value === "name" &&
+      snapB.stores["pinned-projects"].value[0] === "dir:/w/alpha" &&
+      normalizeSnapshot(snapB).revision === 2 &&
+      normalizeSnapshot({ data: { version: 1, revision: 3, stores: {} } }).revision === 3 &&
+      normalizeSnapshot({ output: { version: 1, revision: 5, stores: {} } }).revision === 5 &&
+      normalizeSyncMeta({ revision: 4, entries: snapA.stores }).revision === 4 &&
+      jsonEqual({ b: 1, a: [2, 3] }, { a: [2, 3], b: 1 }) === true &&
+      jsonEqual({ a: 1 }, { a: 2 }) === false,
+    { snapA, snapB },
+  );
+
+  const tmpRoot = mkdtempSync(pathMod.join(osMod.tmpdir(), "project-sidebar-sync-"));
+  const file = pathMod.join(tmpRoot, "project-sidebar-sync.json");
+  const fileStore = createSyncFileStore(file);
+  const rpcHandlers = createSyncRpcHandlers(fileStore);
+  const emptyRead = await rpcHandlers.getState({});
+  await rpcHandlers.putState({ device: "devA", entries: { "pinned-projects": ["dir:/w/alpha"] } });
+  const fileJson = JSON.parse(readFileSync(file, "utf8"));
+  const readBack = await rpcHandlers.getState({});
+  const putB = await rpcHandlers.putState({ device: "devB", entries: { "sort-mode": "recent" } });
+  writeFileSync(file, "{ not json");
+  const recovered = await fileStore.read();
+  rmSync(tmpRoot, { recursive: true, force: true });
+  check(
+    "server JSON snapshot file stores, reads, and recovers from bad JSON",
+    emptyRead.revision === 0 &&
+      fileJson.version === 1 &&
+      fileJson.revision === 1 &&
+      fileJson.stores["pinned-projects"].value[0] === "dir:/w/alpha" &&
+      readBack.stores["pinned-projects"].value[0] === "dir:/w/alpha" &&
+      putB.revision === 2 &&
+      putB.stores["sort-mode"].value === "recent" &&
+      recovered.revision === 0 &&
+      syncFilePath({ OPENCODE_CONFIG_DIR: tmpRoot }, "/home/x") === pathMod.join(tmpRoot, "project-sidebar-sync.json") &&
+      syncFilePath({}, "/home/x") === pathMod.join("/home/x", ".config", "opencode", "project-sidebar-sync.json"),
+    { fileJson, putB, recovered },
+  );
+
+  const makeSyncStore = (initial) => {
+    let current = initial;
+    const listeners = [];
+    return {
+      Get: () => current,
+      Set: (value) => {
+        current = value;
+        for (const cb of listeners.slice()) cb(value);
+      },
+      Version: () => 0,
+      Changed: {
+        Connect: (cb) => {
+          listeners.push(cb);
+          return { Disconnect() {} };
+        },
+      },
+    };
+  };
+  const syncDefaults = {
+    pinned: [],
+    expanded: [],
+    showAll: [],
+    pinnedSessions: [],
+    mutedSessions: [],
+    hidden: {},
+    collapsedSections: [],
+    projectsCollapsed: false,
+    sortMode: "running",
+    groupBy: "none",
+    showTime: true,
+    rowActions: ["pin"],
+    hideAction: "off",
+    placement: "header",
+    opencodeActions: "off",
+    projectLimit: "all",
+    sessionLimit: "3",
+    projectDragHandles: true,
+    sessionDragHandles: true,
+    pinnedSessionSection: false,
+    pinnedProjectSection: false,
+    projectStatusStyle: "detailed",
+    projectListShowAll: false,
+    projectScroll: "window",
+    showManagedSessions: false,
+    syncEnabled: false,
+    syncServer: "",
+    syncDevice: "",
+    syncMeta: { revision: 0, entries: {} },
+    syncStatus: { phase: "off", message: "Off" },
+  };
+  const makeSyncStores = (overrides = {}) => {
+    const out = {};
+    for (const [key, def] of Object.entries({ ...syncDefaults, ...overrides })) out[key] = makeSyncStore(def);
+    return out;
+  };
+  const syncSessions = [
+    { id: "s1", serverId: "local", projectId: "p1", directory: "/w/alpha", title: "Fix bug", status: "idle", updated: 1000, messagesVersion: 3 },
+    { id: "s2", serverId: "local", projectId: "p1", directory: "/w/alpha", title: "Second", status: "busy", updated: 2000, messagesVersion: 1 },
+    { id: "s3", serverId: "local", projectId: "p2", directory: "/w/beta", title: "Beta task", status: "idle", updated: 500, messagesVersion: 0 },
+  ];
+  const syncServers = [
+    { key: "local", name: "This Computer", state: "ready", isLocal: true, current: true },
+    { key: "remote", name: "Server B", label: "SSH", state: "ready", isLocal: false, current: false },
+  ];
+  let serverSnapshot = { version: 1, revision: 0, stores: {} };
+  const rpcCalls = [];
+  const rpc = async (rpcId, method, input, options) => {
+    rpcCalls.push({ rpcId, method, input, options });
+    if (method === "getState") return { ok: true, status: 200, json: { output: normalizeSnapshot(serverSnapshot) } };
+    if (method === "putState") {
+      serverSnapshot = applySyncEntries(serverSnapshot, input.device, input.entries, 5000 + serverSnapshot.revision);
+      return { ok: true, status: 200, json: { output: normalizeSnapshot(serverSnapshot) } };
+    }
+    return { ok: false, status: 404, error: "unknown method" };
+  };
+  const makeSyncServices = (rpcHandler) => ({
+    sessions: { List: () => syncSessions, Routed: () => null },
+    servers: { List: () => syncServers },
+    server: { RpcAsync: rpcHandler },
+  });
+  const waitForSync = async (stores) => {
+    for (let i = 0; i < 30; i++) {
+      const status = stores.syncStatus.Get();
+      if (status.phase === "ok" || status.phase === "error") {
+        await wait();
+        return status;
+      }
+      await wait();
+    }
+    return stores.syncStatus.Get();
+  };
+
+  const storesA = makeSyncStores({
+    pinned: ["local::p1"],
+    pinnedSessions: ["local::s1"],
+    mutedSessions: ["s1"],
+    hidden: { "local::s3": { forever: true } },
+    sortMode: "name",
+    syncEnabled: true,
+    syncServer: "local",
+    syncDevice: "devA",
+  });
+  const syncA = createSync({ services: makeSyncServices(rpc), stores: storesA, changed: { Fire() {} } });
+  const statusA = await waitForSync(storesA);
+  check(
+    "sync engine pushes a portable first snapshot to the selected server",
+    statusA.phase === "ok" &&
+      serverSnapshot.revision === 1 &&
+      JSON.stringify(serverSnapshot.stores["pinned-projects"].value) === JSON.stringify(["dir:/w/alpha"]) &&
+      JSON.stringify(serverSnapshot.stores["pinned-sessions"].value) === JSON.stringify(["s1"]) &&
+      JSON.stringify(serverSnapshot.stores["muted-sessions"].value) === JSON.stringify(["s1"]) &&
+      serverSnapshot.stores["hidden-sessions"].value.s3?.forever === true &&
+      serverSnapshot.stores["sort-mode"].value === "name" &&
+      rpcCalls.every((call) => call.rpcId === "project-sidebar" && call.options.server === "local"),
+    { statusA, revision: serverSnapshot.revision, pinned: serverSnapshot.stores["pinned-projects"], hidden: serverSnapshot.stores["hidden-sessions"] },
+  );
+
+  const storesB = makeSyncStores({ syncEnabled: true, syncServer: "local", syncDevice: "devB" });
+  const syncB = createSync({ services: makeSyncServices(rpc), stores: storesB, changed: { Fire() {} } });
+  const statusB = await waitForSync(storesB);
+  check(
+    "sync engine pulls the snapshot into a new device with portable keys",
+    statusB.phase === "ok" &&
+      JSON.stringify(storesB.pinned.Get()) === JSON.stringify(["dir:/w/alpha"]) &&
+      JSON.stringify(storesB.pinnedSessions.Get()) === JSON.stringify(["s1"]) &&
+      storesB.hidden.Get().s3?.forever === true &&
+      storesB.sortMode.Get() === "name",
+    { statusB, pinned: storesB.pinned.Get(), hidden: storesB.hidden.Get(), sort: storesB.sortMode.Get() },
+  );
+
+  storesB.pinned.Set(["dir:/w/alpha", "local::p2"]);
+  await syncB.syncNow();
+  const afterBPush = serverSnapshot.stores["pinned-projects"].value;
+  await syncA.syncNow();
+  const afterAPull = storesA.pinned.Get();
+  storesA.pinned.Set(["dir:/w/beta"]);
+  await syncA.syncNow();
+  await syncB.syncNow();
+  check(
+    "sync engine merges local list changes against the baseline and propagates removals",
+    serverSnapshot.revision === 3 &&
+      JSON.stringify(afterBPush) === JSON.stringify(["dir:/w/alpha", "dir:/w/beta"]) &&
+      JSON.stringify(afterAPull) === JSON.stringify(["dir:/w/alpha", "dir:/w/beta"]) &&
+      JSON.stringify(storesB.pinned.Get()) === JSON.stringify(["dir:/w/beta"]),
+    { revision: serverSnapshot.revision, afterBPush, afterAPull, bPinned: storesB.pinned.Get() },
+  );
+
+  storesB.hidden.Set({ s3: { forever: true }, s1: { replyVersion: 2 } });
+  await syncB.syncNow();
+  await syncA.syncNow();
+  check(
+    "sync engine merges hidden-session map additions without dropping remote rules",
+    serverSnapshot.stores["hidden-sessions"].value.s3?.forever === true &&
+      serverSnapshot.stores["hidden-sessions"].value.s1?.replyVersion === 2 &&
+      storesA.hidden.Get().s3?.forever === true &&
+      storesA.hidden.Get().s1?.replyVersion === 2,
+    { server: serverSnapshot.stores["hidden-sessions"].value, a: storesA.hidden.Get() },
+  );
+
+  const errorStores = makeSyncStores({ syncServer: "ghost", syncDevice: "devE" });
+  const errorSync = createSync({
+    services: makeSyncServices(async () => ({ ok: false, status: 0, error: "server offline" })),
+    stores: errorStores,
+    changed: { Fire() {} },
+  });
+  errorStores.syncEnabled.Set(true);
+  await wait();
+  await wait();
+  await wait();
+  check(
+    "sync engine reports RPC failures in status without clearing local state",
+    errorStores.syncStatus.Get().phase === "error" &&
+      /server offline/.test(errorStores.syncStatus.Get().message) &&
+      errorStores.pinned.Get().length === 0,
+    errorStores.syncStatus.Get(),
+  );
+  syncA.dispose();
+  syncB.dispose();
+  errorSync.dispose();
+
+  // Portable keys in the live sidebar render.
+  state["expanded-projects"] = ["dir:/w/alpha"];
+  state["pinned-projects"] = ["dir:/w/alpha"];
+  state["pinned-sessions"] = ["s1"];
+  state["muted-sessions"] = ["s2"];
+  state["hidden-sessions"] = { s3: { forever: true } };
+  state["pinned-session-section"] = false;
+  state["collapsed-sections"] = [];
+  state["search-project"] = "";
+  state["show-all-projects"] = [];
+  state["pinned-project-section"] = false;
+  state["project-limit"] = "all";
+  state["group-by"] = "none";
+  state["projects-collapsed"] = false;
+  state["row-actions"] = ["pin"];
+  state["hide-action"] = "off";
+  state["show-managed-sessions"] = false;
+  state["session-limit"] = "3";
+  state["sort-mode"] = "running";
+  let portTree = render();
+  const portPin = iconButton(portTree, "pin:local::p1");
+  const portQuickPin = iconButton(portTree, "quick-pin:s1");
+  check(
+    "portable project and session keys drive pin, expand, mute, and hide state",
+    portPin?.props?.pressed === true &&
+      portQuickPin?.props?.pressed === true &&
+      !!sessionRow(portTree, "s1") &&
+      !!sessionRow(portTree, "s2") &&
+      !sessionRow(portTree, "s3") &&
+      /muted/.test(sessionFrame(portTree, "s2")?.props?.label || ""),
+    { pin: portPin?.props?.pressed, quick: portQuickPin?.props?.pressed, order: sessionOrder(portTree) },
+  );
+  portPin.props.onPress();
+  check(
+    "toggling a portable pinned project removes the portable key",
+    JSON.stringify(state["pinned-projects"]) === JSON.stringify([]),
+    state["pinned-projects"],
+  );
+  state["pinned-sessions"] = ["s1"];
+  state["pinned-session-section"] = true;
+  state["collapsed-sections"] = ["sessions:dir:/w/alpha:pinned"];
+  portTree = render();
+  const portableFold = walk(portTree).find((n) => n.props?.key === "project-section:pinned");
+  const portableHeading = walk(portTree).find((n) => n.props?.key === "session-section:pinned:local::p1");
+  check(
+    "portable section fold keys collapse the matching session section",
+    !!portableHeading && portableHeading.props?.label === "Pinned, 1, collapsed" && !sessionRow(portTree, "s1") && !!sessionRow(portTree, "s2"),
+    { heading: portableHeading && portableHeading.props?.label, order: sessionOrder(portTree) },
+  );
+  portableHeading.props.onPress();
+  portTree = render();
+  check(
+    "toggling a portable section fold clears the portable key",
+    JSON.stringify(state["collapsed-sections"]) === JSON.stringify([]) && !!sessionRow(portTree, "s1"),
+    { collapsed: state["collapsed-sections"], order: sessionOrder(portTree) },
+  );
+
+  // Reset live harness state.
+  state["expanded-projects"] = [];
+  state["pinned-projects"] = [];
+  state["pinned-sessions"] = [];
+  state["muted-sessions"] = [];
+  state["hidden-sessions"] = {};
+  state["pinned-session-section"] = false;
+  state["collapsed-sections"] = [];
   render();
 }
 

@@ -1,10 +1,10 @@
 {
   "name": "opencode-project-sidebar-plugin",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Project-first sidebar list GUI plugin for OpenCode Desktop and Web with session search, automatic project merging, and managed-session filtering",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
     "test": "bun test tests/plugin-actions.test.mjs"
   },
   "devDependencies": {

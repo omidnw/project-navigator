@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2021",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "esModuleInterop": true,
+    "noEmit": true,
+    "strict": true,
+    "lib": ["ES2023"],
+    "types": [],
+    "paths": {
+      "@opencode/plugin": ["./types/server-plugin.d.ts"],
+      "@opencode/plugin/rpc": ["./types/server-plugin.d.ts"]
+    }
+  },
+  "include": ["server.ts", "rpc.ts", "src/sync-state.ts", "src/server-sync.ts", "src/node-modules.d.ts", "types/server-plugin.d.ts"]
+}

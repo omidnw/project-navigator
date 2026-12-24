@@ -10,6 +10,7 @@ import { registerContributions } from "./contributions";
 import { registerEditorPopover } from "./editor-popover";
 import { registerSettings } from "./settings";
 import { createServices, createStores } from "./state";
+import { createSync } from "./sync";
 import { renderSidebar } from "./view";
 
 export default plugin.defineWindow((ctx) => {
@@ -45,11 +46,22 @@ export default plugin.defineWindow((ctx) => {
   const minuteTick = () => {
     if (disposed) return;
     changed.Fire();
+    void sync.syncNow();
     task.delay(60, minuteTick);
   };
   task.delay(60, minuteTick);
 
   const actions = createActions({ services, stores, changed, revealLabel, platform, searchEditor });
+  const sync = createSync({ services, stores, changed });
+  if (typeof services.app.VisibilityChanged?.Connect === "function") {
+    try {
+      services.app.VisibilityChanged.Connect((visible) => {
+        if (visible) void sync.syncNow();
+      });
+    } catch {
+      // Optional host signal.
+    }
+  }
   if (searchEditor) {
     searchEditor.Changed.Connect(() => {
       actions.searchQueryChanged();
@@ -66,7 +78,7 @@ export default plugin.defineWindow((ctx) => {
       void actions.chooseEditor(editorId, directory);
     },
   });
-  registerSettings(ctx, stores);
+  registerSettings(ctx, stores, sync, services);
 
   let projectsSlot: Contribution | null = null;
   let attachedPlacement: string | null = null;

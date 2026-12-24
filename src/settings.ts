@@ -8,7 +8,8 @@ import {
   projectStatusStyleOrDefault,
 } from "./constants";
 import { optionalService } from "./state";
-import type { Stores } from "./state";
+import type { Services, Stores } from "./state";
+import type { SyncController } from "./sync";
 import { createUpdater, PLUGIN_REPO_URL, PLUGIN_VERSION } from "./update";
 import type { UpdateActivity, Updater } from "./update";
 
@@ -135,6 +136,14 @@ const TEXTS = {
   managedSessions: {
     title: "Show managed sessions",
     description: "Show OpenCode-managed sessions such as Memory maintenance.",
+  },
+  syncEnabled: {
+    title: "Sync plugin state",
+    description: "Share pins, hidden sessions, and settings through an OpenCode server.",
+  },
+  syncServer: {
+    title: "Sync server",
+    description: "Connected OpenCode server that stores the shared JSON snapshot.",
   },
 };
 
@@ -348,6 +357,100 @@ function sessionSettingsRows(view: View, stores: Stores, prefix: string, tools: 
   ];
 }
 
+function syncServerOptions(services: Services | undefined, current: string): UiSelectOption[] {
+  const options: UiSelectOption[] = [];
+  try {
+    const listed = services?.servers && typeof services.servers.List === "function" ? services.servers.List() : [];
+    if (Array.isArray(listed)) {
+      for (const info of listed) {
+        if (!info || typeof info.key !== "string" || info.key.length === 0) continue;
+        if (options.some((option) => option.value === info.key)) continue;
+        const name = String(info.name || "").trim() || (info.key === "local" ? "Local" : info.key);
+        const badge = typeof info.label === "string" && info.label.trim() ? " (" + info.label.trim() + ")" : "";
+        options.push({ value: info.key, label: name + badge + (info.isLocal ? " · this computer" : "") });
+      }
+    }
+  } catch {
+    // Server list is optional on older hosts.
+  }
+  if (current && !options.some((option) => option.value === current)) {
+    options.push({ value: current, label: current + " (unavailable)" });
+  }
+  return options;
+}
+
+function syncServerControl(view: View, key: string, stores: Stores, services: Services | undefined): UiNode {
+  const current = String(stores.syncServer.Get() || "");
+  const options = syncServerOptions(services, current);
+  if (options.length === 0) {
+    return ui.text("Connect an OpenCode server to choose where state syncs.", {
+      key: key + "-empty",
+      size: 12,
+      color: "text-weak",
+      wrap: true,
+    });
+  }
+  return ui.select({
+    key,
+    value: current,
+    placeholder: "Choose a server",
+    options,
+    onChange: view.Handler((event) => {
+      stores.syncServer.Set(String(event.value ?? ""));
+    }),
+  });
+}
+
+function syncSettingsRows(
+  view: View,
+  stores: Stores,
+  prefix: string,
+  services: Services | undefined,
+  sync: SyncController | undefined,
+): UiNode[] {
+  const status = (sync && sync.status ? sync.status() : stores.syncStatus.Get()) || { phase: "off", message: "Off" };
+  const color: SemanticToken = status.phase === "error" ? "status-danger" : "text-weak";
+  return [
+    ui.settingsRow(
+      { id: prefix + "-sync-enabled", ...TEXTS.syncEnabled },
+      booleanControl(
+        view,
+        prefix + "-sync-enabled-control",
+        TEXTS.syncEnabled.title,
+        stores.syncEnabled.Get() === true,
+        (checked) => stores.syncEnabled.Set(checked),
+      ),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-sync-server", ...TEXTS.syncServer },
+      syncServerControl(view, prefix + "-sync-server-control", stores, services),
+    ),
+    ui.settingsRow(
+      { id: prefix + "-sync-status", title: "Sync status", description: "Last result of syncing with the selected server." },
+      ui.row({ key: prefix + "-sync-status-row", gap: 6, align: "center" }, [
+        ui.text(status.message || "Off", {
+          key: prefix + "-sync-status-text",
+          size: 12,
+          color,
+          wrap: true,
+          grow: 1,
+        }),
+        ui.button({
+          key: prefix + "-sync-now",
+          text: "Sync now",
+          variant: "outline",
+          size: "small",
+          label: "Sync now",
+          disabled: !sync || stores.syncEnabled.Get() !== true || !String(stores.syncServer.Get() || "").trim(),
+          onPress: view.Handler(async () => {
+            if (sync) await sync.syncNow();
+          }),
+        }),
+      ]),
+    ),
+  ];
+}
+
 function aboutList(view: View, key: string, openLink: (event: UiEvent) => void, titled = true): UiNode {
   const line = (k: string, label: string, value: string, href: string): UiNode =>
     ui.rich(
@@ -423,20 +526,26 @@ function updateCard(view: View, key: string, updater: Updater, openLink: (event:
   ]);
 }
 
-type SettingsTab = "projects" | "sessions" | "about";
+type SettingsTab = "projects" | "sessions" | "sync" | "about";
 
 function settingsTabValue(raw: unknown): SettingsTab {
-  return raw === "sessions" || raw === "about" ? raw : "projects";
+  return raw === "sessions" || raw === "sync" || raw === "about" ? raw : "projects";
 }
 
 const SETTINGS_TABS: UiTabItem[] = [
   { id: "projects", label: "Projects", icon: "folder" },
   { id: "sessions", label: "Sessions", icon: "speech-bubble" },
+  { id: "sync", label: "Sync", icon: "sliders" },
   { id: "about", label: "About", icon: "info" },
 ];
 
 /** Registers the header settings modal and the dedicated Settings page. */
-export function registerSettings(ctx: WindowContext, stores: Stores): void {
+export function registerSettings(
+  ctx: WindowContext,
+  stores: Stores,
+  sync?: SyncController,
+  services?: Services,
+): void {
   const Dialog = ctx.GetService("Dialog");
   const Toast = ctx.GetService("Toast");
   const System = ctx.GetService("System");
@@ -483,6 +592,9 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         stores.pinnedSessionSection.Version(),
         stores.sessionDragHandles.Version(),
         stores.showManagedSessions.Version(),
+        stores.syncEnabled.Version(),
+        stores.syncServer.Version(),
+        stores.syncStatus.Version(),
         settingsTab.Version(),
         stores.updateState.Version(),
         updateActivity.Version(),
@@ -497,6 +609,11 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
           ui.settingsList(
             titled ? { key: "project-sidebar-settings-sessions", title: "Sessions" } : { key: "project-sidebar-settings-sessions" },
             sessionSettingsRows(view, stores, "project-sidebar-dialog", limitTools),
+          );
+        const syncCard = (titled: boolean): UiNode =>
+          ui.settingsList(
+            titled ? { key: "project-sidebar-settings-sync", title: "Sync" } : { key: "project-sidebar-settings-sync" },
+            syncSettingsRows(view, stores, "project-sidebar-dialog", services, sync),
           );
         const aboutCard = (titled: boolean): UiNode =>
           aboutList(view, "project-sidebar-settings-about", openLink, titled);
@@ -520,12 +637,15 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
               ? projectsCard(false)
               : activeTab === "sessions"
                 ? sessionsCard(false)
-                : ui.col({ key: "project-sidebar-settings-about-tab", w: "full", gap: 12 }, [updatesCard(), aboutCard(false)]),
+                : activeTab === "sync"
+                  ? syncCard(false)
+                  : ui.col({ key: "project-sidebar-settings-about-tab", w: "full", gap: 12 }, [updatesCard(), aboutCard(false)]),
           );
         } else {
           content.push(
             projectsCard(true),
             sessionsCard(true),
+            syncCard(true),
             updateCard(view, "project-sidebar-settings-updates", updater, openLink, true),
             aboutCard(true),
           );
@@ -593,6 +713,16 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         ...TEXTS.managedSessions,
         keywords: "managed memory maintenance flow automation system internal sessions show hide",
       },
+      {
+        id: "project-sidebar-page-sync-enabled",
+        ...TEXTS.syncEnabled,
+        keywords: "sync server pins settings devices json",
+      },
+      {
+        id: "project-sidebar-page-sync-server",
+        ...TEXTS.syncServer,
+        keywords: "sync server choose device json",
+      },
     ],
     render: (view) => {
       const updates = view.Memo(
@@ -608,6 +738,10 @@ export function registerSettings(ctx: WindowContext, stores: Stores): void {
         ui.settingsList(
           { key: "project-sidebar-page-sessions", title: "Sessions" },
           sessionSettingsRows(view, stores, "project-sidebar-page", limitTools),
+        ),
+        ui.settingsList(
+          { key: "project-sidebar-page-sync", title: "Sync" },
+          syncSettingsRows(view, stores, "project-sidebar-page", services, sync),
         ),
         updates,
         aboutList(view, "project-sidebar-page-about", openLink),

@@ -17,10 +17,10 @@ import {
   projectStatusStyleOrDefault,
   sortModeOrDefault,
 } from "./constants";
-import { initialOf, normalizeDirectory, plainObject, sessionKeyOf, stringList, timeAgo } from "./format";
+import { initialOf, normalizeDirectory, plainObject, portableProjectKey, sessionHasStateKey, sessionKeyOf, sessionStoredKey, stringList, timeAgo } from "./format";
 import { applyProject, projectInfos } from "./projects";
 import { groupProjectsByServer, serverDisplay } from "./servers";
-import { groupHasKey, groupSessions, groupStoredKey, hiddenCount, isHiddenSpec, isManagedSession, projectBucket, sortProjects, statusOf, updatedOf, visibleSessions } from "./sessions";
+import { groupHasKey, groupSessions, groupStoredKey, hiddenCount, hiddenSpecFor, isHiddenSpec, isManagedSession, projectBucket, sortProjects, statusOf, updatedOf, visibleSessions } from "./sessions";
 import type { HiddenMap, ProjectGroup } from "./sessions";
 import type { Actions } from "./actions";
 import type { Services, Stores } from "./state";
@@ -444,7 +444,7 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
       const searching = stores.searchProject.Get() === group.key;
 
       const finishedUnreadSessions = group.sessions.filter((session) => {
-        if (mutedKeys.includes(sessionKeyOf(session))) return false;
+        if (sessionHasStateKey(mutedKeys, session)) return false;
         return actions.sessionProgress(session)?.finishedUnread === true;
       });
       const finishedUnreadCount = finishedUnreadSessions.length;
@@ -645,8 +645,9 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
         const archived = options?.archived === true;
         const allowDrag = options?.allowDrag !== false;
         const sessionKeyValue = sessionKeyOf(session);
-        const muted = mutedKeys.includes(sessionKeyValue);
-        const pinnedSession = pinnedSessionKeys.includes(sessionKeyValue);
+        const storedSessionKey = sessionStoredKey(pinnedSessionKeys, session);
+        const muted = sessionHasStateKey(mutedKeys, session);
+        const pinnedSession = sessionHasStateKey(pinnedSessionKeys, session);
         const rowHovered = actions.rowHovered(sessionKeyValue);
         const progress = actions.sessionProgress(session);
         const finishedUnread = !archived && !muted && progress?.finishedUnread === true;
@@ -717,7 +718,7 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
             dragGrip({
               key: "drag-session:" + session.id,
               group: "project-sidebar:pinned-sessions",
-              data: sessionKeyValue,
+              data: storedSessionKey,
               label: title,
               helpLabel: "Drag " + title + " to reorder pinned sessions",
             }),
@@ -938,7 +939,7 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
               const key = sessionKeyOf(session);
               if (seen.has(key)) continue;
               if (!showManagedSessions && isManagedSession(session)) continue;
-              if (isHiddenSpec(hiddenMap[key], session, now)) continue;
+              if (isHiddenSpec(hiddenSpecFor(hiddenMap, session), session, now)) continue;
               seen.add(key);
               combined.push({ session, archived: searchState.archived[key] === true });
             }
@@ -1005,15 +1006,15 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
             children.push(buildDraftRow(tab));
           }
           const visible = full || sessionLimit == null ? group.sessions : group.sessions.slice(0, sessionLimit);
-          const pinOf = (session: Session): boolean => pinnedSessionKeys.includes(sessionKeyOf(session));
+          const pinOf = (session: Session): boolean => sessionHasStateKey(pinnedSessionKeys, session);
           const visiblePinned = visible.filter(pinOf);
           const visibleOther = visible.filter((session) => !pinOf(session));
           const visiblePinnedCount = visiblePinned.length;
           const visibleOtherCount = visibleOther.length;
           const pushSession = (session: Session): void => {
-            const sessionKeyValue = sessionKeyOf(session);
+            const sessionKeyValue = sessionStoredKey(pinnedSessionKeys, session);
             const sessionRowNode = buildSessionRow(session);
-            if (pinnedSessionKeys.includes(sessionKeyValue)) {
+            if (sessionHasStateKey(pinnedSessionKeys, session)) {
               children.push(
                 ui.dropZone(
                   {
@@ -1034,18 +1035,20 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
           if (pinnedSessionSection && visiblePinnedCount > 0) {
             const pinnedSectionKey = "sessions:" + group.key + ":pinned";
             const otherSectionKey = "sessions:" + group.key + ":other";
-            const pinnedCollapsed = collapsedSections.includes(pinnedSectionKey);
-            const otherCollapsed = collapsedSections.includes(otherSectionKey);
+            const pinnedPortableKey = "sessions:" + group.portableKey + ":pinned";
+            const otherPortableKey = "sessions:" + group.portableKey + ":other";
+            const pinnedCollapsed = collapsedSections.includes(pinnedSectionKey) || collapsedSections.includes(pinnedPortableKey);
+            const otherCollapsed = collapsedSections.includes(otherSectionKey) || collapsedSections.includes(otherPortableKey);
             children.push(
               sessionSectionHeading(view, "pinned", group.key, "Pinned", visiblePinnedCount, pinnedCollapsed, () =>
-                actions.toggleSectionCollapsed(pinnedSectionKey),
+                actions.toggleSectionCollapsed(pinnedSectionKey, pinnedPortableKey),
               ),
             );
             if (!pinnedCollapsed) for (const session of visiblePinned) pushSession(session);
             if (visibleOtherCount > 0) {
               children.push(
                 sessionSectionHeading(view, "sessions", group.key, "Sessions", visibleOtherCount, otherCollapsed, () =>
-                  actions.toggleSectionCollapsed(otherSectionKey),
+                  actions.toggleSectionCollapsed(otherSectionKey, otherPortableKey),
                 ),
               );
               if (!otherCollapsed) for (const session of visibleOther) pushSession(session);
@@ -1134,11 +1137,14 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
         for (const group of entries) pushProject(group);
       }
     };
-    const renderScopedProjects = (entries: ProjectGroup[], scope: string | null): void => {
+    const renderScopedProjects = (entries: ProjectGroup[], scope: string | null, serverName: string | null): void => {
       const headingPrefix = scope ? scope + ":" : "";
       const collapsedPrefix = scope ? "projects:" + scope + ":" : "projects:";
       const pinnedSectionKey = collapsedPrefix + "pinned";
       const otherSectionKey = collapsedPrefix + "other";
+      const portablePrefix = scope && serverName ? "projects-server:" + serverName + ":" : "";
+      const pinnedPortableKey = portablePrefix ? portablePrefix + "pinned" : "";
+      const otherPortableKey = portablePrefix ? portablePrefix + "other" : "";
       const visiblePinnedProjects = pinnedProjectSection
         ? entries.filter((group) => groupHasKey(group, pinnedKeys))
         : [];
@@ -1146,18 +1152,20 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
         ? entries.filter((group) => !groupHasKey(group, pinnedKeys))
         : entries;
       if (pinnedProjectSection && visiblePinnedProjects.length > 0) {
-        const pinnedCollapsed = collapsedSections.includes(pinnedSectionKey);
-        const otherCollapsed = collapsedSections.includes(otherSectionKey);
+        const pinnedCollapsed =
+          collapsedSections.includes(pinnedSectionKey) || (pinnedPortableKey !== "" && collapsedSections.includes(pinnedPortableKey));
+        const otherCollapsed =
+          collapsedSections.includes(otherSectionKey) || (otherPortableKey !== "" && collapsedSections.includes(otherPortableKey));
         projectNodes.push(
           projectSectionHeading(view, headingPrefix + "pinned", "Pinned", visiblePinnedProjects.length, pinnedCollapsed, () =>
-            actions.toggleSectionCollapsed(pinnedSectionKey),
+            actions.toggleSectionCollapsed(pinnedSectionKey, pinnedPortableKey || undefined),
           ),
         );
         if (!pinnedCollapsed) for (const group of visiblePinnedProjects) pushProject(group);
         if (visibleOtherProjects.length > 0) {
           projectNodes.push(
             projectSectionHeading(view, headingPrefix + "projects", "Projects", visibleOtherProjects.length, otherCollapsed, () =>
-              actions.toggleSectionCollapsed(otherSectionKey),
+              actions.toggleSectionCollapsed(otherSectionKey, otherPortableKey || undefined),
             ),
           );
           if (!otherCollapsed) renderProjects(visibleOtherProjects, scope);
@@ -1171,7 +1179,8 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
       for (const section of serverSections) {
         const display = serverDisplay(services.servers, section.server);
         const sectionKey = "server:" + section.server;
-        const sectionCollapsed = collapsedSections.includes(sectionKey);
+        const sectionPortableKey = "server-name:" + display.name;
+        const sectionCollapsed = collapsedSections.includes(sectionKey) || collapsedSections.includes(sectionPortableKey);
         projectNodes.push(
           serverSectionHeading(
             view,
@@ -1180,13 +1189,13 @@ function renderSidebarInner(view: View, deps: RenderDeps): UiNode | null {
             display.label,
             section.projects.length,
             sectionCollapsed,
-            () => actions.toggleSectionCollapsed(sectionKey),
+            () => actions.toggleSectionCollapsed(sectionKey, sectionPortableKey),
           ),
         );
-        if (!sectionCollapsed) renderScopedProjects(section.projects, section.server);
+        if (!sectionCollapsed) renderScopedProjects(section.projects, section.server, display.name);
       }
     } else {
-      renderScopedProjects(projects, null);
+      renderScopedProjects(projects, null, null);
     }
 
     if (hiddenProjectAmount > 0) {

@@ -24,6 +24,24 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   servers sorted by key; names fall back to **Local** for `local`, the raw server key, or
   **Server** when empty. With zero or one visible server the flat layout and legacy heading/bucket
   keys are preserved, and server-list changes from `Servers.Changed` redraw the list.
+- **Cross-device server sync:** the hybrid plugin's server half (`server.ts`, `rpc.ts`) registers
+  RPC id `project-sidebar` with `getState` and `putState` and stores one JSON snapshot at
+  `<config>/project-sidebar-sync.json` on the server machine (`OPENCODE_CONFIG_DIR` or
+  `~/.config/opencode`; atomic temp+rename writes, serialized). The GUI's **Sync** tab enables sync
+  (`sync-enabled`, default off), chooses a connected server (`sync-server` from `Servers.List()`),
+  shows status (`sync-status` memory), and offers **Sync now**. The local baseline lives in
+  `sync-meta`; `sync-device` identifies this machine. Portable state uses normalized project folder
+  keys (`dir:<normalized>`) and session IDs; legacy `server::scope` / `server::session` keys remain
+  recognized by view/action lookups, toggles, drag/reorder, and fold headings
+  (`sessions:<portable>:pinned|other`, `server-name:<name>`,
+  `projects-server:<name>:pinned|other`). Synced stores are pins/expanded/show-all projects,
+  pinned/muted sessions, hidden sessions, collapsed sections, and preference stores; `update-state`,
+  memory stores, and `sync-*` local stores are excluded. Sync passes merge list diffs against the
+  baseline (remove locally deleted items, append locally added items, preserve local order on
+  reorder-only changes), apply hidden-map additions/changes over remote, take local scalar changes,
+  adopt server scalars and union lists/rules on a brand-new machine, preserve unresolved local
+  legacy keys, and stamp server time/revision on `putState`. Failures update the status line without
+  mutating local state.
 - Draws each project as a native-style row: an 18-pt icon tile, the project name, status dots,
   and a hover-only action overlay (New session, Pin, plus a drag grip for pinned projects) with
   4-pt spacing between the icons, revealed when the row is hovered or focused. While the row is
@@ -254,7 +272,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
     and **Feedback** email (`omidrezakeshtkar@outlook.com`, opens `mailto:`) links through the
     host's external opener.
   - **Updates from GitHub** (`src/update.ts`, in the modal's About tab and the **Updates** card on
-    the settings page): shows version `1.2.0` and a link to
+    the settings page): shows version `1.3.0` and a link to
     `https://github.com/omidnw/project-navigator`, with **Check for updates** and **Update from
     GitHub** buttons. Check fetches `https://api.github.com/repos/omidnw/project-navigator/commits/main`
     and stores `latestCommit`, `latestSubject`, `latestDate`, and `checkedAt` in `update-state`
@@ -363,7 +381,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   y=70 → -175, lumen y=104.88 → -140.13). A 1x/900 pt window gives the same 660 pt maxH as a
   2x/1800 pt physical bounds.
 - Current 2.6.4 stable and Dev 0.0.0-dev-1491 headless checks: `--plugin-index` reports plugin
-  version `1.2.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
+  version `1.3.0`, contract `1.22`, commands `project-sidebar.toggle-projects`
   (`mod+alt+shift+p`) and `project-sidebar.open-settings` (`mod+alt+shift+s`) in section
   Navigation; the Projects section still renders; and right-clicking a Home session row opens
   the host Session menu with **Pin in Project sidebar** and **Mute in Project sidebar**. Clicking
@@ -383,7 +401,7 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   the header. Clicking Home opened the host Home route, Automations opened the Automations route,
   Search sessions opened the host Search sessions dialog, and New session opened a draft tab; Off
   (default) renders no plugin action rows. The installed runtime matches the repository.
-- The Bun test harness (328 checks) now also covers Open in editor platform normalization, macOS
+- The Bun test harness (341 checks) now also covers Open in editor platform normalization, macOS
   Unix probe and Windows PowerShell probe scripts, catalog-ordered host `OpenInApps` + probe
   merging, base64 PNG decoding, macOS ICNS and Windows executable icon extraction scripts,
   `prepareEditorIcons` host-icon preservation, editor picker popover registration/rendering with
@@ -398,12 +416,16 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   `hostContractAtLeast` parsing, duplicate-path project merging and alias pin/expand
   state, multi-server sections (named headings in host order, SSH badge, fallback names, collapse
   persistence, scoped pinned/status keys, project-limit slicing, unchanged single-server layout),
+  server JSON sync snapshot normalization/entry application, atomic JSON file store and bad-JSON
+  recovery, portable project/session/fold lookup and toggling, sync engine first push/pull, baseline
+  list diff merges and removal propagation, hidden-map merges, RPC failure status, and the Sync
+  settings tab controls,
   project search requests (directory/title query/cursor pagination), infinite-scroll
   loading, archived markers, server-error handling, search close and Escape, collapsible
   Pinned/Projects and Pinned/Sessions headings, nested guide rail, managed-session filtering and
   the Show managed sessions setting, Web-safe optional services and updater install guard, the
-  settings tab bar and tab switching (Projects, Sessions,
-  About) with the legacy stacked-card fallback, the OpenCode actions setting/select and rendered
+  settings tab bar and tab switching (Projects, Sessions, Sync, About) with the legacy
+  stacked-card fallback, the OpenCode actions setting/select and rendered
   inside/below/above/off rows with host-command and active-route checks, scroll-mode defaults and
   DPI-scaled `ParentBounds` max-height checks, one-shot Show-more reveal sticky behavior across
   rerenders, the About card with the
@@ -413,6 +435,11 @@ Detailed behavior, settings, gestures, and verification notes for Project sideba
   Show less expansion and collapse, and a simulated contract 1.21 host (no `AddMenuItem`): commands
   register and no exception is raised.
   The installed folder matches the workspace copy.
+- Server JSON sync was verified end-to-end against an isolated OpenCode 2.6.7 `serve` instance
+  loading the plugin as a local project plugin: `plugin list` reported server plugin id
+  `project-sidebar` from `server.ts`, and authenticated `POST /api/rpc/project-sidebar/getState`
+  and `putState` returned `{ output: snapshot }` payloads and wrote the
+  `project-sidebar-sync.json` snapshot file with revision/timestamp/device entries.
 - The source keeps compatibility with older contract 1.21 hosts via runtime checks
   (`typeof ctx.AddCommand`, `typeof ctx.AddMenuItem`, and `plugin.contract` minor-version gating);
   the manifest targets 1.22, which a 1.21 host loads with its standard newer-minor warning.

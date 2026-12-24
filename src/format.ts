@@ -83,3 +83,28 @@ export function sessionKey(server: string | undefined, id: string): string {
 export function sessionKeyOf(session: Pick<Session, "serverId" | "id">): string {
   return sessionKey(session.serverId, session.id);
 }
+
+/** Portable project identity for cross-server state: the normalized folder path. */
+export function portableProjectKey(directory: string | undefined): string {
+  const normalized = normalizeDirectory(directory);
+  return normalized ? "dir:" + normalized : "";
+}
+
+/** Whether a stored key list matches a session by portable id or legacy server-scoped key. */
+export function sessionHasStateKey(keys: string[], session: Pick<Session, "serverId" | "id">): boolean {
+  return keys.includes(session.id) || keys.includes(sessionKeyOf(session));
+}
+
+/** The stored key representing a session in a state list, falling back to the portable id. */
+export function sessionStoredKey(keys: string[], session: Pick<Session, "serverId" | "id">): string {
+  if (keys.includes(session.id)) return session.id;
+  const legacy = sessionKeyOf(session);
+  if (keys.includes(legacy)) return legacy;
+  return session.id;
+}
+
+/** Removes both the portable and legacy keys for a session from a stored list. */
+export function removeSessionStateKeys(keys: string[], session: Pick<Session, "serverId" | "id">): string[] {
+  const legacy = sessionKeyOf(session);
+  return keys.filter((item) => item !== session.id && item !== legacy);
+}

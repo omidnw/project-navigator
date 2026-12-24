@@ -1,6 +1,7 @@
 // Host services and persisted stores used by the plugin.
 
 import type { HiddenMap } from "./sessions";
+import type { SyncMeta, SyncStatus } from "./sync-state";
 
 /** Reads an optional host service; desktop-only services are absent on Web builds. */
 export function optionalService<T = any>(ctx: WindowContext, name: string): T | null {
@@ -65,8 +66,13 @@ export function createStores(ctx: WindowContext) {
     updateState: Store.Value<import("./update").UpdateState>("update-state", {}),
     collapsedSections: Store.Value<string[]>("collapsed-sections", []),
     showManagedSessions: Store.Value<boolean>("show-managed-sessions", false),
+    syncEnabled: Store.Value<boolean>("sync-enabled", false),
+    syncServer: Store.Value<string>("sync-server", ""),
+    syncDevice: Store.Value<string>("sync-device", ""),
+    syncMeta: Store.Value<SyncMeta>("sync-meta", { revision: 0, entries: {} }),
     searchProject: Store.Memory<string>("search-project", ""),
     archivedSessions: Store.Memory<string[]>("archived-sessions", []),
+    syncStatus: Store.Memory<SyncStatus>("sync-status", { phase: "off", message: "Off" }),
   };
 }
 
